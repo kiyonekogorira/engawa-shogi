@@ -2,6 +2,7 @@
 /* eslint-disable */
 import {
   ArrowLeft,
+  Check,
   HelpCircle,
   Home,
   Info,
@@ -10,6 +11,7 @@ import {
   Play,
   RotateCw,
   Settings,
+  Share2,
   Shield,
   Sparkles,
   Trophy,
@@ -5178,6 +5180,81 @@ export default function App() {
   isSettingsOpenRef.current = isSettingsOpen;
   const settingsPopoverRef = useRef<HTMLDivElement>(null);
   const settingsBtnRef = useRef<HTMLButtonElement>(null);
+
+  // アプリURL共有（スマホはOS共有メニュー、PC等はURLコピー）
+  const [shareFeedback, setShareFeedback] = useState<'idle' | 'copied'>('idle');
+  const shareFeedbackTimerRef = useRef<number | null>(null);
+  useEffect(() => {
+    return () => {
+      if (shareFeedbackTimerRef.current !== null) {
+        window.clearTimeout(shareFeedbackTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleShareApp = useCallback(async () => {
+    gameAudio.playCrispClick();
+    const shareUrl = window.location.href;
+    const shareData = {
+      title: '縁側将棋',
+      text: 'ブラウザですぐ遊べる将棋アプリ「縁側将棋」',
+      url: shareUrl,
+    };
+
+    // Web Share API 対応端末（iPhone / Android 等）は共有メニューを開く
+    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+      try {
+        await navigator.share(shareData);
+        return;
+      } catch (err) {
+        // ユーザーが共有メニューを閉じた場合は何もしない
+        if (err instanceof DOMException && err.name === 'AbortError') {
+          return;
+        }
+      }
+    }
+
+    // 非対応端末（PC等）や共有失敗時はURLをクリップボードへコピー
+    let copied = false;
+    if (
+      typeof navigator !== 'undefined' &&
+      navigator.clipboard &&
+      typeof navigator.clipboard.writeText === 'function'
+    ) {
+      try {
+        await navigator.clipboard.writeText(shareUrl);
+        copied = true;
+      } catch {
+        copied = false;
+      }
+    }
+    if (!copied && typeof document !== 'undefined') {
+      try {
+        const textarea = document.createElement('textarea');
+        textarea.value = shareUrl;
+        textarea.setAttribute('readonly', '');
+        textarea.style.position = 'fixed';
+        textarea.style.opacity = '0';
+        document.body.appendChild(textarea);
+        textarea.select();
+        copied = document.execCommand('copy');
+        document.body.removeChild(textarea);
+      } catch {
+        copied = false;
+      }
+    }
+
+    if (copied) {
+      setShareFeedback('copied');
+      if (shareFeedbackTimerRef.current !== null) {
+        window.clearTimeout(shareFeedbackTimerRef.current);
+      }
+      shareFeedbackTimerRef.current = window.setTimeout(() => {
+        setShareFeedback('idle');
+        shareFeedbackTimerRef.current = null;
+      }, 2000);
+    }
+  }, []);
 
   const [maximConfig, setMaximConfig] =
     useState<PieceMaximConfig>(loadPieceMaximConfig);
@@ -14689,12 +14766,32 @@ export default function App() {
                 {isMatchEnded ? '振り返り・表示設定' : '対局設定'}
               </span>
             </div>
-            <button
-              onClick={() => setIsSettingsOpen(false)}
-              aria-label="設定を閉じる"
-              className="w-7 h-7 rounded-md bg-[#EFE5CE] hover:bg-[#E2D3B2] flex items-center justify-center text-[#3A2C21]">
-              <X size={15} />
-            </button>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={handleShareApp}
+                data-testid="settings-share-button"
+                title="このアプリを共有（スマホは共有メニュー／PCはURLコピー）"
+                aria-label="アプリを共有"
+                className={`h-7 px-2 rounded-md border text-xs font-bold inline-flex items-center gap-1 whitespace-nowrap transition-colors ${
+                  shareFeedback === 'copied'
+                    ? 'bg-[#065F46] border-[#6EE7B7] text-[#ECFDF5]'
+                    : 'bg-[#EFE5CE] hover:bg-[#E2D3B2] border-[#C7B089] text-[#3A2C21]'
+                }`}>
+                {shareFeedback === 'copied' ? (
+                  <Check size={13} className="shrink-0" />
+                ) : (
+                  <Share2 size={13} className="shrink-0" />
+                )}
+                <span>{shareFeedback === 'copied' ? 'コピー済' : '共有'}</span>
+              </button>
+              <button
+                onClick={() => setIsSettingsOpen(false)}
+                aria-label="設定を閉じる"
+                className="w-7 h-7 rounded-md bg-[#EFE5CE] hover:bg-[#E2D3B2] flex items-center justify-center text-[#3A2C21]">
+                <X size={15} />
+              </button>
+            </div>
           </div>
 
           {/* 3-Way Landscape Layout Selector (盤面レイアウト: 最下部バー / 上下バー / 盤面最大) */}
@@ -17129,7 +17226,26 @@ export default function App() {
           tone="neutral"
           zIndex={40}
           backdropClassName="bg-[#1C140E]/75 backdrop-blur-[2px]">
-          <div className="w-full max-w-lg max-h-[calc(100dvh-16px)] overflow-y-auto overflow-x-hidden flex flex-col items-center bg-[#F7F1E3] text-[#1D140D] border-2 border-[#8D5B2B] rounded-2xl p-4 sm:p-5 [@media(max-height:450px)]:p-3 gap-3 [@media(max-height:450px)]:gap-1.5 shadow-2xl">
+          <div className="relative w-full max-w-lg max-h-[calc(100dvh-16px)] overflow-y-auto overflow-x-hidden flex flex-col items-center bg-[#F7F1E3] text-[#1D140D] border-2 border-[#8D5B2B] rounded-2xl p-4 sm:p-5 [@media(max-height:450px)]:p-3 gap-3 [@media(max-height:450px)]:gap-1.5 shadow-2xl">
+            {/* Share button (top-right corner: Web Share API on mobile, clipboard copy on desktop) */}
+            <button
+              type="button"
+              onClick={handleShareApp}
+              data-testid="title-share-button"
+              title="このアプリを共有（スマホは共有メニュー／PCはURLコピー）"
+              aria-label="縁側将棋を共有"
+              className={`absolute top-3 right-3 [@media(max-height:450px)]:top-2.5 [@media(max-height:450px)]:right-2.5 min-h-[34px] px-2.5 rounded-full border text-xs font-extrabold inline-flex items-center gap-1 whitespace-nowrap shadow-sm transition-colors ${
+                shareFeedback === 'copied'
+                  ? 'bg-[#065F46] border-[#6EE7B7] text-[#ECFDF5]'
+                  : 'bg-[#EFE5CE] hover:bg-[#E3D3B3] border-[#B59A72] text-[#2E2117]'
+              }`}>
+              {shareFeedback === 'copied' ? (
+                <Check size={14} className="shrink-0" />
+              ) : (
+                <Share2 size={14} className="shrink-0" />
+              )}
+              <span>{shareFeedback === 'copied' ? 'コピー済' : '共有'}</span>
+            </button>
             {/* Folding fan victory crest (hidden on short landscape screens to keep CTA above fold) */}
             {assets['victory_crest_icon'] && (
               <img
