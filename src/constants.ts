@@ -691,10 +691,10 @@ export const THINKING_MODE_PROFILE: Record<AIThinkingMode, ThinkingModeProfile> 
     usePieceMaxims: false,
     hardExcludeNegativeSee: true,
     useCastleRiskTolerance: false,
-    useMidTermPlan: false,
+    useMidTermPlan: true,
     showAltCandidateNote: false,
     compareTooltipJa:
-      '玉司令・駒連携：7分類連携＋損な手（SEE<0）を除外する堅実クラシック版（知恵帳・囲い許容幅・見送り理由なし）',
+      '玉司令・駒連携：7分類連携＋号令の継続＋損な手（SEE<0）除外の堅実シンプル派（知恵帳・囲い許容幅・見送り理由なし）',
   },
   piece_autonomy: {
     useCommander: true,

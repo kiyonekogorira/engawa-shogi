@@ -22196,6 +22196,24 @@ function evaluateMovePurposeAutonomy(
         if (moveProp.partnerLabels.length >= 1 && moveProp.categories.length >= 2) {
           delta += moveProp.categories.length >= 3 ? 20 : 12;
         }
+        // 案B: クラシック版「玉司令・駒連携」にも号令の継続記憶（実効 +7cp、危機時は即リセット）を適用
+        const hasImminentCrisisForKc =
+          crisisBefore.hasKingFlankPromotionCrisis ||
+          crisisBefore.hasKingFlankMajorEntryCrisis ||
+          crisisBefore.hasRookBackedCampBreakCrisis ||
+          crisisBefore.hasEnemyCloseGeneralThreat;
+        const activePlanKc = getActiveMidTermPlan(
+          side,
+          state.moveCount,
+          inCheckNow || hasVerifiedCrisis || hasImminentCrisisForKc,
+        );
+        if (
+          activePlanKc &&
+          (moveProp.category === activePlanKc.category ||
+            moveProp.categories.includes(activePlanKc.category as never))
+        ) {
+          delta += 14;
+        }
       }
     } else {
       const rs = moveProp.riskSignals;
