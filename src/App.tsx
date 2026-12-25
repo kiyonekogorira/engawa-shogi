@@ -14553,7 +14553,8 @@ export default function App() {
     ) => (
       <div
         key={side}
-        className="rounded-lg bg-[#FFFDF7] border border-[#D4C09B] px-2.5 py-1.5 space-y-0.5">
+        data-testid={`portrait-proposal-card-${side}`}
+        className="snap-start snap-always rounded-lg bg-[#FFFDF7] border border-[#D4C09B] px-2.5 py-2 space-y-1 min-h-[84px] flex flex-col justify-center">
         <div className="flex items-center justify-between gap-1.5">
           <span className="text-[11px] font-extrabold text-[#5C3A1E] truncate">
             {side === 'SENTE' ? '▲' : '△'} {label}
@@ -14600,7 +14601,7 @@ export default function App() {
     return (
       <div
         data-testid="portrait-bottom-dock"
-        className="flex-1 min-h-[140px] w-full max-w-full flex flex-col overflow-hidden bg-[#F7F1E3] text-[#1D140D] border-t border-[#6E4D2D]">
+        className="flex-1 min-h-[164px] w-full max-w-full flex flex-col overflow-hidden bg-[#F7F1E3] text-[#1D140D] border-t border-[#6E4D2D]">
         {/* 途中局面プレビュー中のみ「対局に戻る」ボタンを表示（通常操作は上部ヘッダーに集約して重複と横スクロールを解消） */}
         {(isPlaying || isMatchEnded) && isMidGamePreview && (
           <div className="w-full h-[36px] shrink-0 px-2 bg-[#2A1F16] border-b border-[#6E4D2D] flex items-center justify-center">
@@ -14647,13 +14648,24 @@ export default function App() {
           </button>
         </div>
 
-        {/* タブ中身（内部スクロールのみで盤面サイズを一切変えない） */}
-        <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden p-2 space-y-1.5 overscroll-contain">
+        {/* タブ中身（内部スクロールのみで盤面サイズを一切変えない・iOSでも末尾まで止まって読める余白＋スナップ） */}
+        <div
+          data-testid="portrait-dock-scroll"
+          style={{WebkitOverflowScrolling: 'touch'}}
+          className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden px-2 pt-2 pb-[max(28px,env(safe-area-inset-bottom))] space-y-2 overscroll-contain touch-pan-y snap-y snap-proximity scroll-pt-2 scroll-pb-7">
           {portraitDockTab === 'assist' ? (
             hasPortraitAssist ? (
-              <div className="space-y-2">
-                {renderDefenseAssistPanel('portrait', 'top')}
-                {renderDefenseAssistPanel('portrait', 'bottom')}
+              <div className="space-y-2 pb-2">
+                {topAssistResolved.activeTab !== null && (
+                  <div className="snap-start snap-always">
+                    {renderDefenseAssistPanel('portrait', 'top')}
+                  </div>
+                )}
+                {bottomAssistResolved.activeTab !== null && (
+                  <div className="snap-start snap-always">
+                    {renderDefenseAssistPanel('portrait', 'bottom')}
+                  </div>
+                )}
               </div>
             ) : (
               <div className="py-4 text-center text-xs text-[#5C4430]">
@@ -14670,7 +14682,7 @@ export default function App() {
                 まだ指し手がありません。
               </div>
             ) : (
-              <div className="space-y-1">
+              <div className="space-y-1 pb-2">
                 <div className="flex items-center justify-between gap-2 pb-1">
                   <span className="text-[11px] font-bold text-[#5C4430]">
                     タップでその局面を確認
@@ -14711,7 +14723,7 @@ export default function App() {
               </div>
             )
           ) : (
-            <div className="space-y-1.5">
+            <div className="space-y-2 pb-2">
               {renderProposalCard(
                 bottomSide,
                 bottomNameplateLabel,
@@ -14738,6 +14750,7 @@ export default function App() {
       ref={rootContainerRef}
       className="fixed inset-0 w-screen max-w-[100vw] h-screen overflow-hidden touch-none flex flex-col bg-[#241C15] text-[#F7F1E3]"
       style={{
+        height: '100dvh',
         fontFamily: "'Noto Sans JP', \"Zen Maru Gothic\", system-ui, sans-serif",
         overflow: 'clip',
       }}>
@@ -17300,9 +17313,9 @@ export default function App() {
                             data-testid="portrait-square-board-frame"
                             style={{
                               width:
-                                'min(calc(100vw - 8px), max(220px, calc(100dvh - 44px - 80px - 186px)))',
+                                'min(calc(100vw - 8px), max(220px, calc(100dvh - 44px - 80px - 208px)))',
                               height:
-                                'min(calc(100vw - 8px), max(220px, calc(100dvh - 44px - 80px - 186px)))',
+                                'min(calc(100vw - 8px), max(220px, calc(100dvh - 44px - 80px - 208px)))',
                             }}
                             className="relative shrink-0 aspect-square flex items-center justify-center">
                             <canvas
