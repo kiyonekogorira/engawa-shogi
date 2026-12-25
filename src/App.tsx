@@ -5132,6 +5132,10 @@ export default function App() {
   );
   const spectatorSpeedRef = useRef<SpectatorSpeed>(spectatorSpeed);
   spectatorSpeedRef.current = spectatorSpeed;
+  // 手動モードをOFFにしたとき直前の自動速度へ戻すための記憶
+  const lastAutoSpectatorSpeedRef = useRef<Exclude<SpectatorSpeed, 'manual'>>(
+    DEFAULT_SPECTATOR_SPEED === 'manual' ? 'fast' : DEFAULT_SPECTATOR_SPEED,
+  );
 
   const [spectatorPaused, setSpectatorPaused] = useState(false);
   const spectatorPausedRef = useRef(spectatorPaused);
@@ -8315,6 +8319,9 @@ export default function App() {
 
   const handleChangeSpectatorSpeed = useCallback((speed: SpectatorSpeed) => {
     const prevSpeed = spectatorSpeedRef.current;
+    if (speed !== 'manual') {
+      lastAutoSpectatorSpeedRef.current = speed;
+    }
     spectatorSpeedRef.current = speed;
     setSpectatorSpeed(speed);
     if (matchModeRef.current === 'ai_vs_ai') {
@@ -8341,7 +8348,15 @@ export default function App() {
       }
     }
     gameAudio.playCrispClick();
-  }, []);
+  }, [stopManualHoldRepeat]);
+
+  const handleToggleManualSpectatorMode = useCallback(() => {
+    if (spectatorSpeedRef.current === 'manual') {
+      handleChangeSpectatorSpeed(lastAutoSpectatorSpeedRef.current);
+    } else {
+      handleChangeSpectatorSpeed('manual');
+    }
+  }, [handleChangeSpectatorSpeed]);
 
   const handleFlipBoard = useCallback(() => {
     const nextFlipped = !isBoardFlippedRef.current;
@@ -13706,9 +13721,20 @@ export default function App() {
               <button
                 key={spd}
                 type="button"
-                onClick={() => handleChangeSpectatorSpeed(spd)}
+                onClick={() => {
+                  if (spd === 'manual') {
+                    handleToggleManualSpectatorMode();
+                  } else {
+                    handleChangeSpectatorSpeed(spd);
+                  }
+                }}
                 data-testid={`spectator-speed-${spd}`}
-                title={`対局速度：${SPECTATOR_SPEED_CONFIG[spd].label}`}
+                aria-pressed={spectatorSpeed === spd}
+                title={
+                  spd === 'manual'
+                    ? '手動モード ON/OFF（もう一度押すと直前の速度に戻る）'
+                    : `対局速度：${SPECTATOR_SPEED_CONFIG[spd].label}`
+                }
                 className={`h-full inline-flex items-center justify-center text-[11.5px] font-bold whitespace-nowrap transition-colors ${
                   spectatorSpeed === spd
                     ? 'bg-[#B45309] text-[#FFFBEB]'
@@ -13718,6 +13744,28 @@ export default function App() {
               </button>
             ))}
           </div>
+
+          <button
+            type="button"
+            onClick={handleToggleManualSpectatorMode}
+            data-testid="spectator-manual-toggle"
+            aria-pressed={spectatorSpeed === 'manual'}
+            title="手動モードの入り切り（ON：クリック／長押しで進行、OFF：直前の自動速度へ復帰）"
+            className={`${btnBase} ${isPocket ? '' : 'w-[74px]'} border ${
+              spectatorSpeed === 'manual'
+                ? 'bg-[#0F766E] hover:bg-[#115E59] border-[#5EEAD4] text-[#F0FDFA]'
+                : 'bg-[#2C2118] hover:bg-[#3F2F22] border-[#6E4D2D] text-[#E5D5B5]'
+            }`}>
+            <span>
+              {isPocket
+                ? spectatorSpeed === 'manual'
+                  ? '手ON'
+                  : '手OFF'
+                : spectatorSpeed === 'manual'
+                  ? '手動:ON'
+                  : '手動:OFF'}
+            </span>
+          </button>
 
           <button
             type="button"
