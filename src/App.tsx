@@ -8274,6 +8274,8 @@ export default function App() {
 
   const manualHoldTimeoutRef = useRef<number | null>(null);
   const manualHoldIntervalRef = useRef<number | null>(null);
+  const lastSpectatorStageTapMsRef = useRef<number>(0);
+  const manualEnteredAtMsRef = useRef<number>(0);
 
   const stopManualHoldRepeat = useCallback(() => {
     if (manualHoldTimeoutRef.current !== null) {
@@ -8321,6 +8323,9 @@ export default function App() {
     const prevSpeed = spectatorSpeedRef.current;
     if (speed !== 'manual') {
       lastAutoSpectatorSpeedRef.current = speed;
+    } else if (prevSpeed !== 'manual') {
+      manualEnteredAtMsRef.current = performance.now();
+      lastSpectatorStageTapMsRef.current = 0;
     }
     spectatorSpeedRef.current = speed;
     setSpectatorSpeed(speed);
@@ -10499,12 +10504,39 @@ export default function App() {
     }, 450);
   }, [handleSpectatorStep, stopManualHoldRepeat]);
 
+  /**
+   * AI観戦時の盤面／背景タップ操作：
+   * - 自動再生中：1回タップで「手動:ON」にして停止
+   * - 手動モード中：1回タップで1手進行（長押しで連続進行）、ダブルタップで「手動:OFF」→直前の自動速度へ復帰
+   */
+  const handleSpectatorStagePointerDown = useCallback(() => {
+    const now = performance.now();
+    if (spectatorSpeedRef.current !== 'manual') {
+      handleChangeSpectatorSpeed('manual');
+      return;
+    }
+    // 手動モードへ入った直後の誤ダブルタップ復帰を防止（350ms クールダウン）
+    const sinceEntered = now - manualEnteredAtMsRef.current;
+    const sinceLastTap = now - lastSpectatorStageTapMsRef.current;
+    if (sinceEntered > 350 && sinceLastTap > 0 && sinceLastTap <= 300) {
+      lastSpectatorStageTapMsRef.current = 0;
+      stopManualHoldRepeat();
+      handleChangeSpectatorSpeed(lastAutoSpectatorSpeedRef.current);
+      return;
+    }
+    lastSpectatorStageTapMsRef.current = now;
+    startManualHoldAdvance();
+  }, [
+    handleChangeSpectatorSpeed,
+    startManualHoldAdvance,
+    stopManualHoldRepeat,
+  ]);
+
   const handleBoardStageBackdropPointerDown = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
       if (
         e.button === 2 ||
         matchModeRef.current !== 'ai_vs_ai' ||
-        spectatorSpeedRef.current !== 'manual' ||
         gameStateRef.current.status !== 'PLAYING' ||
         reviewPlyIndexRef.current !== null ||
         isOverlayBlockingRef() ||
@@ -10522,9 +10554,9 @@ export default function App() {
       ) {
         return;
       }
-      startManualHoldAdvance();
+      handleSpectatorStagePointerDown();
     },
-    [startManualHoldAdvance],
+    [handleSpectatorStagePointerDown],
   );
 
   const handleCanvasPointerDown = useCallback(
@@ -10645,16 +10677,15 @@ export default function App() {
       }
 
       if (matchModeRef.current === 'ai_vs_ai') {
-        // 手動送りモード時は盤面クリック／タップで1手進み、長押しで連続進行する
+        // 自動再生中：タップで手動ON / 手動中：タップで1手・長押し連続・ダブルタップで手動OFF
         if (
           e.button !== 2 &&
-          spectatorSpeedRef.current === 'manual' &&
           gameStateRef.current.status === 'PLAYING' &&
           reviewPlyIndexRef.current === null &&
           !isOverlayBlockingRef() &&
           !isResultModalOpenRef.current
         ) {
-          startManualHoldAdvance();
+          handleSpectatorStagePointerDown();
         }
         return;
       }
@@ -16436,7 +16467,6 @@ export default function App() {
                   }}
                   className={`relative flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden rounded-xl border border-[#8D5B2B]/85 bg-cover bg-center shadow-[inset_0_1px_0_rgba(255,244,214,0.28),inset_0_0_28px_rgba(30,20,12,0.28),0_8px_22px_rgba(0,0,0,0.45)] ${
                     matchMode === 'ai_vs_ai' &&
-                    spectatorSpeed === 'manual' &&
                     !isMidGamePreview &&
                     !isMatchEnded
                       ? 'cursor-pointer'
