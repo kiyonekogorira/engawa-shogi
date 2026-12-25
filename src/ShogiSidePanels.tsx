@@ -471,6 +471,20 @@ export function SideNameplateCard({
                     style={{overflowWrap: 'break-word'}}>
                     {adoptedPrimaryText}
                   </span>
+                  {strategyPill?.tacticalFocus &&
+                    strategyPill.tacticalFocus !== 'balanced' &&
+                    strategyPill.tacticalFocusLabel && (
+                      <span
+                        data-testid={
+                          testId ? `${testId}-tactical-focus-badge` : undefined
+                        }
+                        title={`戦術傾向：${strategyPill.tacticalFocusLabel}（守り：${strategyPill.castleTargetLabel}）`}
+                        className={`px-1.5 py-0.5 rounded border text-[10.5px] font-extrabold leading-none whitespace-nowrap shrink-0 ${getTacticalFocusPillClass(
+                          strategyPill.tacticalFocus,
+                        )}`}>
+                        {strategyPill.tacticalFocusLabel}
+                      </span>
+                    )}
                   {showSynergyBadge && (
                     <span
                       title="複数の駒連携が同時に成立"
