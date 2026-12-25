@@ -10478,26 +10478,30 @@ export default function App() {
   const startManualHoldAdvance = useCallback(() => {
     stopManualHoldRepeat();
     handleSpectatorStep();
-    // 450ms 長押し後、離すまで 350ms 間隔で連続送り（条件外になったら自動停止）
+    // 450ms 長押しで自動モード（直前の 遅/標/速）へシームレス切替（離しても自動継続）
     manualHoldTimeoutRef.current = window.setTimeout(() => {
       manualHoldTimeoutRef.current = null;
-      manualHoldIntervalRef.current = window.setInterval(() => {
-        if (
-          matchModeRef.current !== 'ai_vs_ai' ||
-          spectatorSpeedRef.current !== 'manual' ||
-          gameStateRef.current.status !== 'PLAYING' ||
-          reviewPlyIndexRef.current !== null ||
-          isOverlayBlockingRef() ||
-          isResultModalOpenRef.current ||
-          shogiRef.current.resolution.type !== 'ONGOING'
-        ) {
-          stopManualHoldRepeat();
-          return;
-        }
-        handleSpectatorStep();
-      }, 350);
+      if (
+        matchModeRef.current !== 'ai_vs_ai' ||
+        spectatorSpeedRef.current !== 'manual' ||
+        gameStateRef.current.status !== 'PLAYING' ||
+        reviewPlyIndexRef.current !== null ||
+        isOverlayBlockingRef() ||
+        isResultModalOpenRef.current ||
+        shogiRef.current.resolution.type !== 'ONGOING'
+      ) {
+        return;
+      }
+      const resumeSpeed = lastAutoSpectatorSpeedRef.current;
+      handleChangeSpectatorSpeed(resumeSpeed);
+      showCallout(
+        '自動再開',
+        'sumi',
+        `${SPECTATOR_SPEED_CONFIG[resumeSpeed].label}（タップで手動停止）`,
+        0.9,
+      );
     }, 450);
-  }, [handleSpectatorStep, stopManualHoldRepeat]);
+  }, [handleChangeSpectatorSpeed, handleSpectatorStep, showCallout, stopManualHoldRepeat]);
 
   /**
    * AI観戦時の盤面／背景タップ操作：
