@@ -605,13 +605,46 @@ const SYMMETRIC_SITUATIONAL: SituationalContext = {
   oppCloseHandPower: 0,
 };
 
-let lastSearchStats = {
+export interface SafetyGateStats {
+  majorPenalized: number;
+  highValPenalized: number;
+  knightLancePenalized: number;
+  freePawnPenalized: number;
+  top1Changed: boolean;
+  replacedTopMoveKey: string | null;
+  replacedByMoveKey: string | null;
+  replacedScoreDiffCp: number;
+  replacedWasTacticalExemptCandidate: boolean;
+}
+
+const createEmptySafetyGateStats = (): SafetyGateStats => ({
+  majorPenalized: 0,
+  highValPenalized: 0,
+  knightLancePenalized: 0,
+  freePawnPenalized: 0,
+  top1Changed: false,
+  replacedTopMoveKey: null,
+  replacedByMoveKey: null,
+  replacedScoreDiffCp: 0,
+  replacedWasTacticalExemptCandidate: false,
+});
+
+let lastSearchStats: {
+  completedDepth: number;
+  nodes: number;
+  ttHits: number;
+  ttSize: number;
+  ttGeneration: number;
+  evalProfileId: number;
+  safetyGate: SafetyGateStats;
+} = {
   completedDepth: 0,
   nodes: 0,
   ttHits: 0,
   ttSize: 0,
   ttGeneration: 0,
   evalProfileId: 0,
+  safetyGate: createEmptySafetyGateStats(),
 };
 
 export function getLastSearchStats(): Readonly<typeof lastSearchStats> {
@@ -22776,8 +22809,21 @@ function applyRootBlunderSafetyGate(
   commanderDirective: KingCommanderDirective | null = null,
 ): RootScoredMove[] {
   if (scored.length === 0) {
+    lastSearchStats.safetyGate = createEmptySafetyGateStats();
     return scored;
   }
+
+  // フェーズ4 (R4-1): 安全ゲート発動観測（挙動完全不変）
+  const gateStats = createEmptySafetyGateStats();
+  const preGateTopEntry = scored[0];
+  const preGateTopKey = getDefenseMoveKey(preGateTopEntry.move);
+  const preGateTopRawScore =
+    preGateTopEntry.rawSearchScore ?? preGateTopEntry.score;
+  const preGateTopHadExempt = Boolean(
+    preGateTopEntry.createdTsumero ||
+      preGateTopEntry.createdNitesuki ||
+      preGateTopEntry.sharedHisshi,
+  );
 
   const side = state.turn;
   const opp = oppositeSide(side);
@@ -23212,6 +23258,7 @@ function applyRootBlunderSafetyGate(
               ),
             );
             entry.score -= pawnBlunderPen;
+            gateStats.freePawnPenalized += 1;
           }
         }
       }
@@ -23496,10 +23543,13 @@ function applyRootBlunderSafetyGate(
     entry.isSeeBlunder = true;
     if (triggersMajorCrisis) {
       entry.score -= Math.round(netBlunderLoss * 1.35) + 320;
+      gateStats.majorPenalized += 1;
     } else if (triggersHighValueBlunder) {
       entry.score -= Math.round(netBlunderLoss * 1.25) + 220;
+      gateStats.highValPenalized += 1;
     } else {
       entry.score -= Math.round(netBlunderLoss * 1.15) + 160;
+      gateStats.knightLancePenalized += 1;
     }
   };
 
@@ -23527,6 +23577,20 @@ function applyRootBlunderSafetyGate(
     inspectCandidate(scored[0]);
     scored.sort((a, b) => b.score - a.score);
   }
+
+  const postGateTopEntry = scored[0];
+  const postGateTopKey = postGateTopEntry
+    ? getDefenseMoveKey(postGateTopEntry.move)
+    : null;
+  if (postGateTopKey && postGateTopKey !== preGateTopKey) {
+    const postRaw = postGateTopEntry.rawSearchScore ?? postGateTopEntry.score;
+    gateStats.top1Changed = true;
+    gateStats.replacedTopMoveKey = preGateTopKey;
+    gateStats.replacedByMoveKey = postGateTopKey;
+    gateStats.replacedScoreDiffCp = Math.round(preGateTopRawScore - postRaw);
+    gateStats.replacedWasTacticalExemptCandidate = preGateTopHadExempt;
+  }
+  lastSearchStats.safetyGate = gateStats;
 
   return scored;
 }
@@ -28216,6 +28280,7 @@ export async function chooseAIMoveAsync(
         ttSize: activeTTTable.size,
         ttGeneration,
         evalProfileId: getTTProfileId(difficulty, engineOpts.useEndgameSpecialty),
+        safetyGate: createEmptySafetyGateStats(),
       };
     } else {
       // --- LIGHTWEIGHT FIXED-DEPTH ALPHA-BETA FALLBACK (no TT / no Quiescence) ---
@@ -29097,6 +29162,7 @@ export function chooseAIMove(
         ttSize: activeTTTable.size,
         ttGeneration,
         evalProfileId: getTTProfileId(difficulty, engineOpts.useEndgameSpecialty),
+        safetyGate: createEmptySafetyGateStats(),
       };
     } else {
       let searchDepth =
