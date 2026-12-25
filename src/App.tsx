@@ -16095,6 +16095,79 @@ export default function App() {
                 終局の余韻…
               </span>
             </div>
+          ) : reviewPlyIndex !== null && isPortraitViewport ? (
+            /* スマホ縦画面：振り返りバーを超スリム1行に整理（棋譜は下部ドックのタブに常設） */
+            <div
+              data-testid="portrait-postgame-review-bar"
+              className="w-full min-w-0 flex items-center justify-between gap-1 overflow-x-auto no-scrollbar">
+              <div className="flex items-center gap-1 shrink-0">
+                <span
+                  data-testid="review-count-pill"
+                  className="h-[26px] px-1.5 inline-flex items-center justify-center rounded-md bg-[#3E2D20] text-[#FFFBEB] border border-[#8D5B2B]/80 text-[11px] font-extrabold whitespace-nowrap tabular-nums shrink-0">
+                  {reviewPlyIndex}/{totalMatchPlies}手
+                </span>
+                <button
+                  type="button"
+                  onClick={() => handleReviewStep(-1)}
+                  disabled={reviewPlyIndex <= 0}
+                  aria-label="前の手"
+                  data-testid="review-prev-button"
+                  className="w-[28px] h-[26px] inline-flex items-center justify-center rounded-md bg-[#4A3625] disabled:opacity-40 border border-[#8D5B2B] text-[#F7F1E3] text-xs font-extrabold shrink-0">
+                  ◀
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleReviewStep(1)}
+                  disabled={reviewPlyIndex >= totalMatchPlies}
+                  aria-label="次の手"
+                  data-testid="review-next-button"
+                  className="w-[28px] h-[26px] inline-flex items-center justify-center rounded-md bg-[#4A3625] disabled:opacity-40 border border-[#8D5B2B] text-[#F7F1E3] text-xs font-extrabold shrink-0">
+                  ▶
+                </button>
+                <button
+                  type="button"
+                  onClick={handleReturnToFinalPly}
+                  data-testid="review-final-button"
+                  className="h-[26px] px-1.5 inline-flex items-center justify-center rounded-md bg-[#5C4430] border border-[#8D5B2B] text-[#FFFBEB] text-[11px] font-bold whitespace-nowrap shrink-0">
+                  最終
+                </button>
+              </div>
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    gameAudio.playCrispClick();
+                    setIsResultModalOpen(true);
+                  }}
+                  data-testid="open-result-button"
+                  className="h-[26px] px-2 inline-flex items-center justify-center rounded-md bg-[#BA2B20] text-[#FFFBEB] text-[11px] font-extrabold whitespace-nowrap shrink-0">
+                  結果
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    gameAudio.playCrispClick();
+                    if (gameState.status === 'VICTORY') resetGame();
+                    else initGame();
+                  }}
+                  data-testid="quick-rematch-button"
+                  className="h-[26px] px-2 inline-flex items-center justify-center rounded-md bg-[#8D5B2B] text-[#FFFBEB] text-[11px] font-extrabold whitespace-nowrap shrink-0">
+                  もう一局
+                </button>
+                <button
+                  ref={settingsBtnRef}
+                  type="button"
+                  onClick={() => {
+                    setIsSettingsOpen((prev) => !prev);
+                    gameAudio.playCrispClick();
+                  }}
+                  data-testid="hud-settings-button"
+                  aria-label="設定"
+                  className="h-[26px] px-1.5 inline-flex items-center justify-center rounded-md bg-[#EFE5CE] border border-[#8D5B2B] text-[#2E2117] text-[11px] font-bold whitespace-nowrap shrink-0">
+                  設定
+                </button>
+              </div>
+            </div>
           ) : reviewPlyIndex !== null ? (
             /* Post-Game Step-Through Review Bar (振り返りモード) — Disciplined 3-zone grid: 1 balanced row on lg:+, 2 crisp rows on <lg:, dead-center immovable stepper */
             <div
