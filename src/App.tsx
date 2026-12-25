@@ -16310,6 +16310,37 @@ export default function App() {
           data-layout-mode={boardLayoutMode}
           style={{overflow: 'clip'}}
           className="flex-1 w-full max-w-full min-h-0 flex flex-col overflow-hidden bg-[#241C15]">
+          {/* MODE C ('header'): Full-Width Single-Row Unified Top Control & Kifu Bar (symmetric with 'footer'!) */}
+          {!isPortraitViewport &&
+            boardLayoutMode === 'header' &&
+            (isPlaying || isMatchEnded) && (
+              <div
+                role="region"
+                aria-label="棋譜・対局操作バー（最上部）"
+                data-testid="layout-header-bar"
+                className="w-full max-w-full h-[40px] [@media(max-height:450px)]:h-[34px] shrink-0 px-2.5 bg-[#2A1F16]/95 border-b border-[#6E4D2D] flex items-center justify-between gap-2 overflow-x-auto z-20">
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {renderKifuDrawerToggleBtn('bar')}
+                  {renderLatestMoveReadout('header')}
+                  {renderBarStepperButtons()}
+                </div>
+                <div className="flex-1 min-w-0 flex items-center gap-1 overflow-hidden">
+                  {renderBarJumpButtons()}
+                  {renderBoardNoticeChip(false)}
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {isMidGamePreview && (
+                    <button
+                      type="button"
+                      onClick={handleReturnToFinalPly}
+                      className="w-[82px] h-[28px] shrink-0 inline-flex items-center justify-center rounded-lg bg-[#BA2B20] hover:bg-[#9E2219] border border-[#FCA5A5] text-[#FFFBEB] text-xs font-extrabold whitespace-nowrap transition-colors">
+                      対局に戻る
+                    </button>
+                  )}
+                  {renderActionControls('bar')}
+                </div>
+              </div>
+            )}
           <div
             ref={workspaceRowRef}
             style={{overflow: 'clip'}}
@@ -16367,38 +16398,6 @@ export default function App() {
             <div
               style={{overflow: 'clip'}}
               className="flex-1 min-w-0 max-w-full h-full min-h-0 flex flex-col overflow-hidden bg-[#241C15]">
-              {/* MODE C ('header'): Full-Width Single-Row Unified Top Control & Kifu Bar above Board + Komadai */}
-              {!isPortraitViewport &&
-                boardLayoutMode === 'header' &&
-                (isPlaying || isMatchEnded) && (
-                  <div
-                    role="region"
-                    aria-label="棋譜・対局操作バー（最上部）"
-                    data-testid="layout-header-bar"
-                    className="w-full max-w-full h-[40px] [@media(max-height:450px)]:h-[34px] shrink-0 px-2.5 bg-[#2A1F16]/95 border-b border-[#6E4D2D] flex items-center justify-between gap-2 overflow-x-auto z-20">
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      {renderKifuDrawerToggleBtn('bar')}
-                      {renderLatestMoveReadout('header')}
-                      {renderBarStepperButtons()}
-                    </div>
-                    <div className="flex-1 min-w-0 flex items-center gap-1 overflow-hidden">
-                      {renderBarJumpButtons()}
-                      {renderBoardNoticeChip(false)}
-                    </div>
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      {isMidGamePreview && (
-                        <button
-                          type="button"
-                          onClick={handleReturnToFinalPly}
-                          className="w-[82px] h-[28px] shrink-0 inline-flex items-center justify-center rounded-lg bg-[#BA2B20] hover:bg-[#9E2219] border border-[#FCA5A5] text-[#FFFBEB] text-xs font-extrabold whitespace-nowrap transition-colors">
-                          対局に戻る
-                        </button>
-                      )}
-                      {renderActionControls('bar')}
-                    </div>
-                  </div>
-                )}
-
               {/* MODE A ('top-bottom'): Top Single-Row Kifu Bar above Board + Komadai (Fixed-slot left cluster = 0px stepper shift, zero clipping!) */}
               {!isPortraitViewport &&
                 boardLayoutMode === 'top-bottom' &&
