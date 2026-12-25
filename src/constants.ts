@@ -675,7 +675,7 @@ export const SPECTATOR_SPEED_CONFIG: Record<
   slow: {label: '遅い', shortLabel: '遅', delayMs: 1400},
   normal: {label: '標準', shortLabel: '標', delayMs: 750},
   fast: {label: '速い', shortLabel: '速', delayMs: 280},
-  manual: {label: '手動送り', shortLabel: '手', delayMs: 0},
+  manual: {label: '手動', shortLabel: '手', delayMs: 0},
 };
 
 export const DIFFICULTY_INFO: Record<
