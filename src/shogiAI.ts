@@ -16293,8 +16293,10 @@ function evaluatePosition(
   );
 
   // Optional King-Commander × Autonomous Piece-Role Coordination & Concentrated Firepower (`玉司令・駒連携`)
-  // Runs ONLY when `thinkingMode === 'king_commander'`; `'holistic'` remains 100% unchanged!
-  if (kcDirective !== null) {
+  // フェーズ5 (R5-1): クラシック版 `king_commander` のみ適用。
+  // `piece_autonomy` では格言辞書34項目・囲い許容幅・互角帯40cp選択と ±95 枠を奪い合うため除外し、
+  // `'holistic'` も 100% 無変更の基準点として維持する。
+  if (kcDirective !== null && engineOpts.thinkingMode !== 'piece_autonomy') {
     const selfSafetyForCmd =
       perspective === 'SENTE' ? senteSafety : goteSafety;
     const oppSafetyForCmd =
