@@ -16598,12 +16598,7 @@ export default function App() {
                   {/* BOARD + WOODEN FLANKING KOMADAI STAGE */}
                   <div
                     ref={canvasStageRef}
-                    className={`relative z-10 flex-1 min-w-0 min-h-0 flex justify-center overflow-hidden px-1 sm:px-1.5 ${
-                      !isPortraitViewport &&
-                  (boardLayoutMode === 'footer' || boardLayoutMode === 'header')
-                        ? 'items-start pt-1.5 pb-1 [@media(max-height:450px)]:pt-1'
-                        : 'items-center py-1'
-                    }`}>
+                    className="relative z-10 flex-1 min-w-0 min-h-0 flex justify-center items-center overflow-hidden px-1 sm:px-1.5 py-1">
                     {!isPortraitViewport ? (
                       /* Landscape Table Assembly: Spacious Wooden Komadai Flanks (+ Diagonal Pockets in Mode D) + Strictly 1:1 Kaya Board */
                       <div
