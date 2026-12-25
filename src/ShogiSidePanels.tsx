@@ -5,6 +5,7 @@ import {
   AIThinkingMode,
   AssistMode,
   THEME,
+  THINKING_MODE_PROFILE,
   TimeControlMode,
 } from './constants';
 import {
@@ -448,7 +449,9 @@ export function SideNameplateCard({
                       )
                     : activePreview.detailTooltip
                   : strategyPill
-                    ? '思考方式：総合評価（盤面全体の駒得・玉の堅さ・大駒の働き・終盤の寄せを均等に総合採点）'
+                    ? THINKING_MODE_PROFILE[
+                        strategyPill.thinkingMode ?? 'holistic'
+                      ].compareTooltipJa
                     : 'あなたの手番で盤上の駒や持ち駒をタップして着手します'
             }
             style={{

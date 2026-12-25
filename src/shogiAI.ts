@@ -9,6 +9,7 @@ import {
   AIThinkMode,
   DEFAULT_AI_ENGINE_OPTIONS,
   Difficulty,
+  THINKING_MODE_PROFILE,
 } from './constants';
 import {
   analyzeAttackAssist,
@@ -320,7 +321,7 @@ const TACTICAL_BIAS_WEIGHTS: Record<AITacticalFocus, TacticalBiasWeights> = {
 };
 
 function isCommanderThinkingMode(mode: AIThinkingMode): boolean {
-  return mode === 'king_commander' || mode === 'piece_autonomy';
+  return THINKING_MODE_PROFILE[mode].useCommander;
 }
 
 function isPieceAutonomyThinkingMode(mode: AIThinkingMode): boolean {
@@ -11626,7 +11627,7 @@ function getActiveMidTermPlan(
 function updateMidTermPlanMemory(state: ShogiState, decision: AIDecision): void {
   const side = state.turn;
   const prop = decision.adoptedProposal;
-  if (!prop || prop.thinkingMode !== 'piece_autonomy') {
+  if (!prop || !THINKING_MODE_PROFILE[prop.thinkingMode ?? 'holistic'].useMidTermPlan) {
     return;
   }
   // 王手・詰めろ受け・詰み・入玉・緊急対応などの戦術的フォールバック時は即リセット
@@ -16434,10 +16435,13 @@ function evaluatePosition(
   );
 
   // Optional King-Commander × Autonomous Piece-Role Coordination & Concentrated Firepower (`玉司令・駒連携`)
-  // フェーズ5 (R5-1): クラシック版 `king_commander` のみ適用。
+  // Capability Map (THINKING_MODE_PROFILE) でクラシック版 `king_commander` のみ適用。
   // `piece_autonomy` では格言辞書34項目・囲い許容幅・互角帯40cp選択と ±95 枠を奪い合うため除外し、
   // `'holistic'` も 100% 無変更の基準点として維持する。
-  if (kcDirective !== null && engineOpts.thinkingMode !== 'piece_autonomy') {
+  if (
+    kcDirective !== null &&
+    THINKING_MODE_PROFILE[engineOpts.thinkingMode].useClassicSynergy
+  ) {
     const selfSafetyForCmd =
       perspective === 'SENTE' ? senteSafety : goteSafety;
     const oppSafetyForCmd =
@@ -28303,10 +28307,10 @@ export async function chooseAIMoveAsync(
     }
   }
 
-  // フェーズ3 (R3-1): piece_autonomy の格言一致・軽い捨て駒・両取り・建設的ブロック候補（最大6手）を保証＆LMR免除対象へ登録
+  // フェーズ3 (R3-1): THINKING_MODE_PROFILE.usePieceMaxims が有効な方式（piece_autonomy）の格言一致・軽い捨て駒・両取り・建設的ブロック候補（最大6手）を保証＆LMR免除対象へ登録
   // フェーズ4 (R4-2): 全3方式共通で、大駒危機（boostMajorCrisisAsync）時は安全な大駒救出手（最大4手）もフルウィンドウ対象へ吸収
   let exemptRootMoveKeysAsync =
-    engineOpts.thinkingMode === 'piece_autonomy'
+    THINKING_MODE_PROFILE[engineOpts.thinkingMode].usePieceMaxims
       ? collectPieceAutonomyLmrExemptKeys(pieceProposalPlan, 6)
       : undefined;
   if (boostMajorCrisisAsync && rootRescueBundle.safeRescueKeys.size > 0) {
@@ -28860,7 +28864,10 @@ export async function chooseAIMoveAsync(
           engineOpts.thinkingMode,
         )
       : undefined;
-    if (adoptedProposal && engineOpts.thinkingMode === 'piece_autonomy') {
+    if (
+      adoptedProposal &&
+      THINKING_MODE_PROFILE[engineOpts.thinkingMode].showAltCandidateNote
+    ) {
       const altNote = buildAltCandidateNoteJa(
         state.board,
         side,
@@ -29194,10 +29201,10 @@ export function chooseAIMove(
     }
   }
 
-  // フェーズ3 (R3-1): piece_autonomy の格言一致・軽い捨て駒・両取り・建設的ブロック候補（最大6手）を保証＆LMR免除対象へ登録（同期版）
+  // フェーズ3 (R3-1): THINKING_MODE_PROFILE.usePieceMaxims が有効な方式（piece_autonomy）の格言一致・軽い捨て駒・両取り・建設的ブロック候補（最大6手）を保証＆LMR免除対象へ登録（同期版）
   // フェーズ4 (R4-2): 全3方式共通で、大駒危機（boostMajorCrisisSync）時は安全な大駒救出手（最大4手）もフルウィンドウ対象へ吸収
   let exemptRootMoveKeysSync =
-    engineOpts.thinkingMode === 'piece_autonomy'
+    THINKING_MODE_PROFILE[engineOpts.thinkingMode].usePieceMaxims
       ? collectPieceAutonomyLmrExemptKeys(pieceProposalPlan, 6)
       : undefined;
   if (boostMajorCrisisSync && syncRescueBundle.safeRescueKeys.size > 0) {
@@ -29668,7 +29675,10 @@ export function chooseAIMove(
           engineOpts.thinkingMode,
         )
       : undefined;
-    if (adoptedProposal && engineOpts.thinkingMode === 'piece_autonomy') {
+    if (
+      adoptedProposal &&
+      THINKING_MODE_PROFILE[engineOpts.thinkingMode].showAltCandidateNote
+    ) {
       const altNote = buildAltCandidateNoteJa(
         state.board,
         side,

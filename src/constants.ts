@@ -658,6 +658,57 @@ export const AI_THINKING_MODE_INFO: Record<
   },
 };
 
+/**
+ * 3つの思考方式の Capability Map（単一情報源）。
+ * 「この方式はどの機能を使うか」と「異方式対決の比較ツールチップ」を1箇所に集約する。
+ */
+export interface ThinkingModeProfile {
+  useCommander: boolean;
+  useClassicSynergy: boolean;
+  usePieceMaxims: boolean;
+  hardExcludeNegativeSee: boolean;
+  useCastleRiskTolerance: boolean;
+  useMidTermPlan: boolean;
+  showAltCandidateNote: boolean;
+  compareTooltipJa: string;
+}
+
+export const THINKING_MODE_PROFILE: Record<AIThinkingMode, ThinkingModeProfile> = {
+  holistic: {
+    useCommander: false,
+    useClassicSynergy: false,
+    usePieceMaxims: false,
+    hardExcludeNegativeSee: false,
+    useCastleRiskTolerance: false,
+    useMidTermPlan: false,
+    showAltCandidateNote: false,
+    compareTooltipJa:
+      '総合評価：司令・格言を挟まず、駒得・玉安全・働きを均等採点する純粋基準（見送り理由・知恵帳なし）',
+  },
+  king_commander: {
+    useCommander: true,
+    useClassicSynergy: true,
+    usePieceMaxims: false,
+    hardExcludeNegativeSee: true,
+    useCastleRiskTolerance: false,
+    useMidTermPlan: false,
+    showAltCandidateNote: false,
+    compareTooltipJa:
+      '玉司令・駒連携：7分類連携＋損な手（SEE<0）を除外する堅実クラシック版（知恵帳・囲い許容幅・見送り理由なし）',
+  },
+  piece_autonomy: {
+    useCommander: true,
+    useClassicSynergy: false,
+    usePieceMaxims: true,
+    hardExcludeNegativeSee: false,
+    useCastleRiskTolerance: true,
+    useMidTermPlan: true,
+    showAltCandidateNote: true,
+    compareTooltipJa:
+      '駒の自立：格言34項目（知恵帳）・囲い許容幅・中期作戦・互角帯40cp（初級65cp）・見送り理由すべて連動',
+  },
+};
+
 export const DEFAULT_AI_THINK_MODE: AIThinkMode = 'deep';
 
 export const DEFAULT_AI_ENGINE_OPTIONS: AIEngineOptions = {
