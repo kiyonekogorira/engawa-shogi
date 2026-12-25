@@ -9065,6 +9065,7 @@ function buildFallbackAdoptedProposal(
   side: Side,
   kind: 'mate' | 'book' | 'defense' | 'emergency' | 'nyugyoku' | 'search',
   thinkingMode: AIThinkingMode = 'king_commander',
+  bookLineName?: string,
 ): AdoptedProposalInfo {
   const fromP =
     !move.isDrop && move.fromRow !== undefined && move.fromCol !== undefined
@@ -9110,14 +9111,17 @@ function buildFallbackAdoptedProposal(
     };
   }
   if (kind === 'book') {
+    const cleanLineName = bookLineName?.trim();
     return {
       moveKey,
       category: 'fortify_link',
       categories: ['fortify_link'],
-      label: '定跡・序盤構想',
+      label: cleanLineName ? `定跡：${cleanLineName}` : '定跡・序盤構想',
       proposerLabel,
       partnerLabels: [],
-      reasonJa: '定跡に沿って駒組を進行',
+      reasonJa: cleanLineName
+        ? `「${cleanLineName}」に沿って駒組を進行`
+        : '定跡に沿って駒組を進行',
       score: 30,
       isTacticalFallback: true,
       multiCount: 1,
@@ -26690,6 +26694,7 @@ function runPreSearchTactics(
 ): {
   immediateDecision?: AIDecision;
   immediateKind?: 'mate' | 'book' | 'defense' | 'nyugyoku' | 'none';
+  bookLineName?: string;
   isHardDefenseImmediate?: boolean;
   legalMoves: ShogiMove[];
   resolvedAnalysis: PositionEndgameAnalysis | null;
@@ -26957,6 +26962,7 @@ function runPreSearchTactics(
           return {
             immediateDecision: {action: 'MOVE', move: bookHit.move},
             immediateKind: 'book',
+            bookLineName: bookHit.lineName,
             legalMoves,
             resolvedAnalysis,
             hadExplicitSharedAnalysis,
@@ -27771,6 +27777,7 @@ export async function chooseAIMoveAsync(
             side,
             immKind,
             engineOpts.thinkingMode,
+            immKind === 'book' ? pre.bookLineName : undefined,
           )
         : isCommanderAsync && immDec.action === 'NYUGYOKU'
           ? buildFallbackAdoptedProposal(
@@ -28710,6 +28717,7 @@ export function chooseAIMove(
             side,
             immKind,
             engineOpts.thinkingMode,
+            immKind === 'book' ? pre.bookLineName : undefined,
           )
         : isCommanderSync && immDec.action === 'NYUGYOKU'
           ? buildFallbackAdoptedProposal(
