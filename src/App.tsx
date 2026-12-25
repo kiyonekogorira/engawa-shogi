@@ -8274,8 +8274,6 @@ export default function App() {
 
   const manualHoldTimeoutRef = useRef<number | null>(null);
   const manualHoldIntervalRef = useRef<number | null>(null);
-  const lastSpectatorStageTapMsRef = useRef<number>(0);
-  const manualEnteredAtMsRef = useRef<number>(0);
 
   const stopManualHoldRepeat = useCallback(() => {
     if (manualHoldTimeoutRef.current !== null) {
@@ -8323,9 +8321,6 @@ export default function App() {
     const prevSpeed = spectatorSpeedRef.current;
     if (speed !== 'manual') {
       lastAutoSpectatorSpeedRef.current = speed;
-    } else if (prevSpeed !== 'manual') {
-      manualEnteredAtMsRef.current = performance.now();
-      lastSpectatorStageTapMsRef.current = 0;
     }
     spectatorSpeedRef.current = speed;
     setSpectatorSpeed(speed);
@@ -10507,30 +10502,17 @@ export default function App() {
   /**
    * AI観戦時の盤面／背景タップ操作：
    * - 自動再生中：1回タップで「手動:ON」にして停止
-   * - 手動モード中：1回タップで1手進行（長押しで連続進行）、ダブルタップで「手動:OFF」→直前の自動速度へ復帰
+   * - 手動モード中：1回タップ／連打で1手ずつ進行（長押しで連続進行）
+   *   ※ 手動で2〜3手リズムよく進める連打が誤ってOFFにならないよう、ダブルタップ解除は行わず
+   *      バーの「手動:ON」／「手」／「遅・標・速」ボタンで確実にOFFへ戻す。
    */
   const handleSpectatorStagePointerDown = useCallback(() => {
-    const now = performance.now();
     if (spectatorSpeedRef.current !== 'manual') {
       handleChangeSpectatorSpeed('manual');
       return;
     }
-    // 手動モードへ入った直後の誤ダブルタップ復帰を防止（350ms クールダウン）
-    const sinceEntered = now - manualEnteredAtMsRef.current;
-    const sinceLastTap = now - lastSpectatorStageTapMsRef.current;
-    if (sinceEntered > 350 && sinceLastTap > 0 && sinceLastTap <= 300) {
-      lastSpectatorStageTapMsRef.current = 0;
-      stopManualHoldRepeat();
-      handleChangeSpectatorSpeed(lastAutoSpectatorSpeedRef.current);
-      return;
-    }
-    lastSpectatorStageTapMsRef.current = now;
     startManualHoldAdvance();
-  }, [
-    handleChangeSpectatorSpeed,
-    startManualHoldAdvance,
-    stopManualHoldRepeat,
-  ]);
+  }, [handleChangeSpectatorSpeed, startManualHoldAdvance]);
 
   const handleBoardStageBackdropPointerDown = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
