@@ -13946,7 +13946,7 @@ export default function App() {
               戦術・個性
             </span>
             <span className="text-[11px] font-bold text-[#5C4430]">
-              （両方式に共通で反映）
+              （全3方式に反映・囲いの性格は「駒の自立」で連動）
             </span>
           </div>
 

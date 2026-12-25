@@ -4931,76 +4931,7 @@ function formatProspectiveRiskNoteJa(
   return head;
 }
 
-/**
- * Checks whether the King's multi-ply PVS/mate/threat reading validates a candidate
- * carrying prospective pre-move risk signals (`mild_sac` / `discoveredHangRisk` / `selfBlockRisk`).
- * Synchronized with `computeCommanderRiskTolerance()` (including `defenseStyle`).
- */
-export function evaluateRiskReadingHolds(
-  riskSignals: ProposalRiskSignals,
-  rawBase: number,
-  bestNonRiskySearchScore: number,
-  entry: RootScoredMove,
-  factors: CommanderContextFactors,
-  mode: KingCommanderMode,
-  tacticalBias: AITacticalFocus = 'balanced',
-  riskTolerance?: CommanderRiskTolerance,
-): boolean {
-  // Collapsing into a losing mate never validates a risky move
-  if (rawBase < -MATE_SCORE_GUARD) return false;
-  // Forced winning mate / Hisshi / practical Tsumero / Nitesuki confirms the sacrifice connects!
-  if (
-    rawBase >= MATE_BOUND ||
-    entry.sharedHisshi ||
-    entry.createdTsumero ||
-    entry.createdNitesuki
-  ) {
-    return true;
-  }
-
-  const hasBaseline = bestNonRiskySearchScore > -MATE_SCORE_GUARD;
-  const deltaVsBest = hasBaseline ? bestNonRiskySearchScore - rawBase : 0;
-  const isAggressive =
-    mode === 'all_out' ||
-    factors.enemyProximity >= 0.65 ||
-    tacticalBias === 'attack_race';
-  const isDefensiveOrSteady =
-    mode === 'defend' ||
-    mode === 'fortify' ||
-    factors.ownDanger >= 0.55 ||
-    factors.nyugyokuLikelihood >= 0.55;
-  const castleGapDelta = riskTolerance?.sacToleranceGapDelta ?? 0;
-
-  if (riskSignals.seeRisk === 'heavy_loss') {
-    return false;
-  }
-
-  if (riskSignals.seeRisk === 'mild_sac') {
-    const baseTol = isAggressive ? 26 : isDefensiveOrSteady ? 18 : 22;
-    const tol = clampNumber(baseTol + Math.round(castleGapDelta * 0.65), 10, 32);
-    return !hasBaseline || deltaVsBest <= tol;
-  }
-
-  if (riskSignals.discoveredHangRisk) {
-    const hangTol = clampNumber(
-      (isAggressive ? 28 : isDefensiveOrSteady ? 18 : 22) +
-        Math.round(castleGapDelta * 0.35),
-      12,
-      30,
-    );
-    return !hasBaseline || deltaVsBest <= hangTol;
-  }
-
-  if (riskSignals.selfBlockRisk) {
-    if (riskSignals.selfBlockConstructive) {
-      return !hasBaseline || deltaVsBest <= (isDefensiveOrSteady ? 40 : 28);
-    }
-    const blockMul = Math.max(0.75, riskTolerance?.selfBlockPenaltyMul ?? 1.0);
-    return !hasBaseline || deltaVsBest <= clampNumber(Math.round(16 / blockMul), 8, 18);
-  }
-
-  return true;
-}
+// (Removed dead code `evaluateRiskReadingHolds`: replaced by `evaluateMaximPushEligibility`)
 
 export interface TrappedEnemyMajor {
   row: number;
@@ -5034,6 +4965,7 @@ export interface KingCommanderSnapshot {
 }
 
 export interface KingCommanderDirective {
+  thinkingMode?: AIThinkingMode;
   mode: KingCommanderMode;
   modeLabel: string;
   /** 1-2 Shogi file numbers (1..9, where file 9 = col 0 and file 1 = col 8). */
@@ -6805,7 +6737,7 @@ export function computeKingCommanderDirective(
             (p.promoted ||
               p.type === 'G' ||
               p.type === 'S' ||
-              (p.type === 'N' && relRow <= 6))
+              (opts?.defenseStyle !== 'auto' && p.type === 'N' && relRow <= 6))
           ) {
             ownIdleGlyphs.push(pieceShortGlyph(p.type, p.promoted));
           }
@@ -9372,7 +9304,7 @@ export function generateAutonomousPieceProposals(
             (p.promoted ||
               p.type === 'G' ||
               p.type === 'S' ||
-              (p.type === 'N' && relRow <= 6)));
+              (isPieceAutonomyMode && p.type === 'N' && relRow <= 6)));
         ownBoardPieces.push({
           r,
           c,
@@ -10496,6 +10428,37 @@ export function generateAutonomousPieceProposals(
         }
         if (m.pieceType === 'N' && !promotedAfter && toRel <= 4 && evaluateStaticIsolatedHighKnightPenalty(board, hands, toR, toC, side, oppKing) < 0) {
           addMaximId('knight_high_jump_prey');
+        }
+        // R1-1: 未接続だった10項目の格言IDを実条件と一致させて接続（34/34 完了）
+        if (m.pieceType === 'L' && !m.isDrop && !promotedAfter && (toC === 0 || toC === 8) && toRel === 7 && distOwn <= 2) {
+          addMaximId('lance_anaguma_corner');
+        }
+        if (m.pieceType === 'L' && !promotedAfter && hasBlockingOwnPawnAheadOnCol(board, toR, toC, side)) {
+          addMaximId('lance_blocked_purpose');
+        }
+        if (m.pieceType === 'N' && selfBlockRisk && !selfBlockConstructive) {
+          addMaximId('knight_block_bishop_warn');
+        }
+        if (m.pieceType === 'S' && !promotedAfter && (toC === 0 || toC === 8) && !preInCheck && distOpp >= 3) {
+          addMaximId('silver_wall_restraint');
+        }
+        if (m.pieceType === 'S' && matched.some((mm) => mm.category === 'fortify_link')) {
+          addMaximId('silver_keystone_hold');
+        }
+        if (m.pieceType === 'G' && (toC === 0 || toC === 8) && !preInCheck && distOpp >= 3) {
+          addMaximId('gold_no_wall_edge');
+        }
+        if ((m.pieceType === 'G' || m.pieceType === 'S') && m.captured && m.captured.type === 'P' && m.captured.promoted) {
+          addMaximId('gold_tokin_exchange_rule');
+        }
+        if (m.isDrop && (m.pieceType === 'G' || m.pieceType === 'S') && !gaveCheckAfter && !preInCheck && distOpp >= 3 && distOwn >= 3) {
+          addMaximId('gold_hand_conservation');
+        }
+        if (m.pieceType === 'R' && !m.isDrop && fromR === toR && fromC !== toC) {
+          addMaximId('rook_lateral_no_shuffle');
+        }
+        if (m.isDrop && see < 0 && !gaveCheckAfter && !preInCheck && !isForkAfter && preLineBlock < 72) {
+          addMaximId('drop_no_waste');
         }
       }
     } finally {
@@ -17240,7 +17203,11 @@ function scoreMoveForOrdering(
     if (!isAllOutOrd && move.promote && see >= 0) {
       if (move.pieceType === 'R' || move.pieceType === 'B') s += 460;
       else if (move.pieceType === 'P' || move.pieceType === 'S') s += 340;
-      else if (move.pieceType === 'N' || move.pieceType === 'L') s += 280;
+      else if (
+        commanderDirective.thinkingMode === 'piece_autonomy' &&
+        (move.pieceType === 'N' || move.pieceType === 'L')
+      )
+        s += 280;
     }
       if (alignedRook) {
         const toRelOrd = side === 'SENTE' ? move.toRow : 8 - move.toRow;
@@ -21421,7 +21388,11 @@ function evaluateMovePurposeAutonomy(
     if (move.promote && see >= 0) {
       if (move.pieceType === 'R' || move.pieceType === 'B') delta += 42;
       else if (move.pieceType === 'P' || move.pieceType === 'S') delta += 32;
-      else if (move.pieceType === 'N' || move.pieceType === 'L') delta += 26;
+      else if (
+        isPieceAutonomyMode &&
+        (move.pieceType === 'N' || move.pieceType === 'L')
+      )
+        delta += 26;
     }
     if (
       !isSelfBlockedEdgeBishop &&
@@ -29045,7 +29016,30 @@ export function chooseAIMove(
           opp,
           ctx,
         );
-        scored.push({move, score: val});
+        // R1-4: 非同期版と同様に !useEnhancedSearch 時も pendingCheckBonus を統一計算
+        let pendingCheckBonus = 0;
+        if (
+          rootBiasW.rootCheckBonus > 0 &&
+          Math.abs(val) <= MATE_SCORE_GUARD &&
+          isInCheck(nb, opp)
+        ) {
+          const checkSee = evaluateMoveSEE(state.board, move, side);
+          if (
+            checkSee >= -TINY_SEE_TOLERANCE &&
+            checkAchievesConcreteValue(
+              state.board,
+              nb,
+              nh,
+              move,
+              side,
+              opp,
+              checkSee,
+            )
+          ) {
+            pendingCheckBonus = rootBiasW.rootCheckBonus;
+          }
+        }
+        scored.push({move, score: val, pendingCheckBonus});
         if (val > alpha && difficulty !== 'beginner') alpha = val;
         if (searchDepth > 1 && ctx.aborted) break;
       }

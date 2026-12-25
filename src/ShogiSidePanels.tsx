@@ -343,7 +343,10 @@ export function SideNameplateCard({
             : null;
         const moveThinkingMode =
           activeAdopted?.thinkingMode ?? strategyPill?.thinkingMode;
-        const isAutonomyMove = moveThinkingMode === 'piece_autonomy';
+        // R1-3: 対局中に別方式へ切り替えた瞬間、直前手の旧方式チップ・リスク注記を即非表示にする
+        const isAutonomyMove =
+          strategyPill?.thinkingMode === 'piece_autonomy' &&
+          moveThinkingMode === 'piece_autonomy';
         const activeCategory = activeAdopted
           ? activeAdopted.category
           : activePreview
@@ -366,14 +369,19 @@ export function SideNameplateCard({
             activeAdopted.multiCount >= 2 &&
             activeAdopted.partnerLabels.length >= 1
           : Boolean(activePreview?.secondaryTag);
-        const showMaximChip = Boolean(
-          isAutonomyMove &&
-            onOpenMaximGuide &&
-            activeAdopted &&
+        const hasMatchedMaxims = Boolean(
+          activeAdopted &&
             ((activeAdopted.matchedMaximIds &&
               activeAdopted.matchedMaximIds.length > 0) ||
               (activeAdopted.matchedMaximTitlesJa &&
                 activeAdopted.matchedMaximTitlesJa.length > 0)),
+        );
+        const allMaximsOff = Boolean(activeAdopted?.allMatchedMaximsDisabled);
+        const showMaximChip = Boolean(
+          isAutonomyMove &&
+            onOpenMaximGuide &&
+            activeAdopted &&
+            (hasMatchedMaxims || allMaximsOff),
         );
         const showRiskNote = Boolean(
           isAutonomyMove && activeAdopted?.riskNoteJa,
@@ -490,8 +498,12 @@ export function SideNameplateCard({
                           ? `駒の知恵帳を開く（${activeAdopted.matchedMaximTitlesJa.join('・')}）`
                           : '駒の知恵帳を開く'
                       }
-                      className="px-1.5 py-0.5 rounded bg-[#CCFBF1] hover:bg-[#99F6E4] border border-[#0D9488]/60 text-[#115E59] text-[11px] font-extrabold leading-none whitespace-nowrap shrink-0 transition-colors">
-                      知恵帳
+                      className={`px-1.5 py-0.5 rounded border text-[11px] font-extrabold leading-none whitespace-nowrap shrink-0 transition-colors ${
+                        allMaximsOff
+                          ? 'bg-stone-100 hover:bg-stone-200 border-stone-300 text-stone-500'
+                          : 'bg-[#CCFBF1] hover:bg-[#99F6E4] border-[#0D9488]/60 text-[#115E59]'
+                      }`}>
+                      {allMaximsOff ? '知恵帳(OFF)' : '知恵帳'}
                     </button>
                   )}
                 </div>
