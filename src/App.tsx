@@ -4608,10 +4608,17 @@ export default function App() {
   const isPageVisible = usePageVisibility();
 
   // --- RESPONSIVE ORIENTATION CANVAS DIMENSIONS ---
-  const [isPortraitViewport, setIsPortraitViewport] = useState<boolean>(() =>
-    typeof window !== 'undefined'
-      ? window.innerHeight > window.innerWidth * 1.05
-      : false,
+  // スマホ画面モード切替判定：
+  // - 縦長画面（height > width * 1.05）
+  // - または PC でも極端に狭い幅（width < 700 かつ 低身長の横長スマホ画面 height <= 450 ではない）
+  const computeIsPortraitLike = () => {
+    if (typeof window === 'undefined') return false;
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    return h > w * 1.05 || (w < 700 && h > 450);
+  };
+  const [isPortraitViewport, setIsPortraitViewport] = useState<boolean>(
+    computeIsPortraitLike,
   );
 
   const [stageSize, setStageSize] = useState<{width: number; height: number}>({
@@ -4621,7 +4628,7 @@ export default function App() {
 
   useEffect(() => {
     const onResize = () => {
-      setIsPortraitViewport(window.innerHeight > window.innerWidth * 1.05);
+      setIsPortraitViewport(computeIsPortraitLike());
     };
     window.addEventListener('resize', onResize);
     window.addEventListener('orientationchange', onResize);
@@ -4686,6 +4693,15 @@ export default function App() {
     gameAudio.playCrispClick();
   }, []);
 
+  // PC中間幅判定（左右の外カラムは残したまま、中央の持ち駒・戦況だけを盤面の上下へ逃がして盤面を大きく保つ）
+  // - FullHD / 広い横画面 (stageSize.width >= 740) は 1px も不変（従来どおり左右に木駒台＆戦況）
+  // - 低身長のスマホ横画面 (stageSize.height < 480) も左右駒台を維持
+  const isCompactFlankStacked =
+    !isPortraitViewport &&
+    stageSize.width > 0 &&
+    stageSize.width < 740 &&
+    stageSize.height >= 480;
+
   // Landscape Board + Spacious Wooden Flanking Komadai geometry:
   // Scales both Left (topSide) & Right (bottomSide) Komadai smoothly to roomy 2-column wooden trays
   // (~112px–144px on standard/wide desktop, ~98px–114px on compact desktop, ~80px–96px on mobile landscape)
@@ -4697,6 +4713,13 @@ export default function App() {
   } | null>(() => {
     if (isPortraitViewport || stageSize.width <= 0 || stageSize.height <= 0) {
       return null;
+    }
+    if (isCompactFlankStacked) {
+      // 上下に横1列の持ち駒・戦況バー（各40px + 間隔）を配置し、盤面は残り幅・高さの最大正方形へ拡大
+      const availW = Math.max(180, stageSize.width - 12);
+      const availH = Math.max(180, stageSize.height - 96);
+      const boardPx = Math.max(180, Math.floor(Math.min(availW, availH)));
+      return {boardPx, flankW: 0, flankGap: 0};
     }
     const isMaxBoard = boardLayoutMode === 'max-board';
     const horizPad = stageSize.width >= 600 ? 12 : 8;
@@ -4743,7 +4766,13 @@ export default function App() {
     const availW = Math.max(110, totalW - (flankW + flankGap) * 2);
     const boardPx = Math.max(110, Math.floor(Math.min(availW, availH)));
     return {boardPx, flankW, flankGap};
-  }, [boardLayoutMode, isPortraitViewport, stageSize.width, stageSize.height]);
+  }, [
+    boardLayoutMode,
+    isCompactFlankStacked,
+    isPortraitViewport,
+    stageSize.width,
+    stageSize.height,
+  ]);
 
   const layout = useMemo<BoardLayout>(
     () => computeBoardLayout(canvasWidth, canvasHeight),
@@ -14474,8 +14503,11 @@ export default function App() {
     'P',
   ];
 
-  // スマホ縦画面専用：横1列の持ち駒チップバー（盤面の外に配置し、タップでそのまま打てる）
-  const renderPortraitHandRow = (position: 'top' | 'bottom') => {
+  // スマホ縦画面・PC中間幅共用：横1列の持ち駒チップ＆戦況バー（盤面の外に配置し、タップでそのまま打てる）
+  const renderPortraitHandRow = (
+    position: 'top' | 'bottom',
+    options?: {showMatePill?: boolean},
+  ) => {
     const isTop = position === 'top';
     const side: Side = isTop ? topSide : bottomSide;
     const sideMark = side === 'SENTE' ? '▲先手' : '△後手';
@@ -14495,6 +14527,42 @@ export default function App() {
       (pt) => (hand[pt] ?? 0) > 0,
     );
     const inCheck = displayInCheckSide === side;
+    const matePersp = options?.showMatePill
+      ? formatPerspectiveStatus({
+          perspectiveSide: side,
+          position,
+          analysis: displayMateAnalysisForSide,
+          checkmatedSide: displayCheckmatedSide,
+          inCheckSide: displayInCheckSide,
+          attackAssist: activeTurnAttackAssistForCards,
+          mateContinuationAttacker: displayMateContinuationAttacker,
+        })
+      : null;
+    const resignTag = options?.showMatePill
+      ? isTop
+        ? topResignedTagLabel
+        : bottomResignedTagLabel
+      : null;
+    const hasAttackAlert = Boolean(
+      matePersp && matePersp.attack.level !== 'safe',
+    );
+    const hasDefenseAlert = Boolean(
+      matePersp && matePersp.defense.level !== 'safe',
+    );
+    const compactStatusText = inCheck
+      ? '王手！'
+      : resignTag
+        ? resignTag
+        : hasAttackAlert && matePersp
+          ? `攻:${matePersp.attack.text}`
+          : hasDefenseAlert && matePersp
+            ? `守:${matePersp.defense.text}`
+            : isThinking
+              ? '思考中…'
+              : ((isTop ? topStrategyPill : bottomStrategyPill)
+                  ?.castleTargetLabel ?? '');
+    const isAlertStatus = inCheck || Boolean(resignTag) || hasDefenseAlert;
+    const isAttackStatus = hasAttackAlert;
 
     return (
       <div
@@ -14577,18 +14645,15 @@ export default function App() {
 
         <span
           className={`text-[10px] font-extrabold whitespace-nowrap shrink-0 ${
-            inCheck
+            isAlertStatus
               ? 'text-[#FCA5A5]'
-              : isThinking
-                ? 'text-[#FDE68A]'
-                : 'text-[#C7B089]'
+              : isAttackStatus
+                ? 'text-[#6EE7B7]'
+                : isThinking
+                  ? 'text-[#FDE68A]'
+                  : 'text-[#C7B089]'
           }`}>
-          {inCheck
-            ? '王手！'
-            : isThinking
-              ? '思考中…'
-              : ((isTop ? topStrategyPill : bottomStrategyPill)
-                  ?.castleTargetLabel ?? '')}
+          {compactStatusText}
         </span>
       </div>
     );
@@ -17106,6 +17171,59 @@ export default function App() {
                     ref={canvasStageRef}
                     className="relative z-10 flex-1 min-w-0 min-h-0 flex justify-center items-center overflow-hidden px-1 sm:px-1.5 py-1">
                     {!isPortraitViewport ? (
+                      isCompactFlankStacked ? (
+                        /* PC中間幅モード：左右の外カラムは残したまま、持ち駒＆戦況を盤面の上下へ逃がして盤面を大きく保つ */
+                        <div
+                          data-testid="board-with-stacked-komadai"
+                          className="relative z-10 w-full h-full flex flex-col items-center justify-center gap-1">
+                          <div
+                            style={{
+                              width: `${landscapeBoardLayout?.boardPx ?? 420}px`,
+                            }}
+                            className="max-w-full rounded-t-lg overflow-hidden border border-[#6E4D2D] shadow">
+                            {renderPortraitHandRow('top', {showMatePill: true})}
+                          </div>
+                          <div
+                            style={
+                              landscapeBoardLayout
+                                ? {
+                                    width: `${landscapeBoardLayout.boardPx}px`,
+                                    height: `${landscapeBoardLayout.boardPx}px`,
+                                  }
+                                : {
+                                    aspectRatio: '1 / 1',
+                                  }
+                            }
+                            className="relative shrink-0 max-w-full max-h-full flex items-center justify-center">
+                            <canvas
+                              ref={canvasRef}
+                              width={canvasWidth}
+                              height={canvasHeight}
+                              onPointerDown={handleCanvasPointerDown}
+                              onPointerMove={handleCanvasPointerMove}
+                              onPointerLeave={handleCanvasPointerLeave}
+                              onContextMenu={(e) => e.preventDefault()}
+                              className={`w-full h-full block select-none ${
+                                (isPlaying &&
+                                  !isSpectatorMode &&
+                                  !isMidGamePreview) ||
+                                (isReviewingPly && showDefenseAssistPanel)
+                                  ? 'cursor-pointer'
+                                  : 'cursor-default'
+                              }`}
+                            />
+                          </div>
+                          <div
+                            style={{
+                              width: `${landscapeBoardLayout?.boardPx ?? 420}px`,
+                            }}
+                            className="max-w-full rounded-b-lg overflow-hidden border border-[#6E4D2D] shadow">
+                            {renderPortraitHandRow('bottom', {
+                              showMatePill: true,
+                            })}
+                          </div>
+                        </div>
+                      ) : (
                       /* Landscape Table Assembly: Spacious Wooden Komadai Flanks (+ Diagonal Pockets in Mode D) + Strictly 1:1 Kaya Board */
                       <div
                         data-testid="board-with-flank-komadai"
@@ -17433,6 +17551,7 @@ export default function App() {
                           </div>
                         )}
                       </div>
+                      )
                     ) : (
                       /* Portrait Mode: Maximum 1:1 square Kaya board + horizontal hand chips + fixed auto-switch bottom dock */
                       <div
