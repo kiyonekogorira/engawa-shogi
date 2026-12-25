@@ -9183,6 +9183,73 @@ function buildFallbackAdoptedProposal(
  * Returns the exact autonomous proposal from `plan.byMoveKey` if available,
  * otherwise returns an honest tactical fallback (NEVER fabricates fake cooperation!).
  */
+/**
+ * フェーズ5 (R5-4): 駒の自立モード向けに、選ばれた手とは別の「次善手1手」と「見送り理由」を
+ * 数値評価値ゼロの自然な日本語1行で生成する。
+ */
+function buildAltCandidateNoteJa(
+  board: Board,
+  side: Side,
+  chosenMove: ShogiMove,
+  scored: RootScoredMove[],
+  plan: PieceProposalPlan | null,
+): string | undefined {
+  const chosenKey = getDefenseMoveKey(chosenMove);
+  const toFullWidthFile = (c: number) =>
+    '９８７６５４３２１'[c] ?? String(9 - c);
+  const toKanjiRank = (r: number) =>
+    '一二三四五六七八九'[r] ?? String(r + 1);
+  const fmtJaMove = (mv: ShogiMove): string => {
+    const mark = side === 'SENTE' ? '▲' : '△';
+    const fromP =
+      !mv.isDrop && mv.fromRow !== undefined && mv.fromCol !== undefined
+        ? board[mv.fromRow]?.[mv.fromCol]
+        : null;
+    const glyph = pieceShortGlyph(
+      mv.pieceType,
+      Boolean(fromP?.promoted && !mv.promote),
+    );
+    const suffix = mv.isDrop ? '打' : mv.promote ? '成' : '';
+    return `${mark}${toFullWidthFile(mv.toCol)}${toKanjiRank(mv.toRow)}${glyph}${suffix}`;
+  };
+
+  let picked: {entry: RootScoredMove; reason: string} | null = null;
+  const scanLimit = Math.min(scored.length, 10);
+  for (let i = 0; i < scanLimit; i++) {
+    const e = scored[i];
+    const k = getDefenseMoveKey(e.move);
+    if (k === chosenKey) continue;
+    const prop = plan?.byMoveKey.get(k);
+    if (e.isSeeBlunder) {
+      picked = {entry: e, reason: '取られて損になりそう'};
+      break;
+    }
+    const rs = prop?.riskSignals;
+    if (rs && !prop?.readingHolds) {
+      if (rs.seeRisk === 'heavy_loss' || rs.seeRisk === 'mild_sac') {
+        picked = {entry: e, reason: '駒損になりそう'};
+        break;
+      }
+      if (rs.discoveredHangRisk) {
+        picked = {entry: e, reason: '味方の紐が外れそう'};
+        break;
+      }
+      if (rs.selfBlockRisk && !rs.selfBlockConstructive) {
+        picked = {entry: e, reason: '味方の大駒の道を塞ぎそう'};
+        break;
+      }
+    }
+    if (!picked) {
+      picked = {
+        entry: e,
+        reason: prop?.label ? `${prop.label}より本手を優先` : '別案を優先',
+      };
+    }
+  }
+  if (!picked) return undefined;
+  return `見送り：${fmtJaMove(picked.entry.move)}（${picked.reason}）`;
+}
+
 function resolveAdoptedProposalForMove(
   board: Board,
   move: ShogiMove,
@@ -9206,6 +9273,7 @@ function resolveAdoptedProposalForMove(
       riskSignals: _rs,
       riskNoteJa: _rn,
       readingHolds: _rh,
+      altCandidateNoteJa: _ac,
       ...classicMatched
     } = matched;
     void _mIds;
@@ -9215,6 +9283,7 @@ function resolveAdoptedProposalForMove(
     void _rs;
     void _rn;
     void _rh;
+    void _ac;
     return {...classicMatched, thinkingMode: 'king_commander'};
   }
   return buildFallbackAdoptedProposal(
@@ -28743,6 +28812,16 @@ export async function chooseAIMoveAsync(
           engineOpts.thinkingMode,
         )
       : undefined;
+    if (adoptedProposal && engineOpts.thinkingMode === 'piece_autonomy') {
+      const altNote = buildAltCandidateNoteJa(
+        state.board,
+        side,
+        chosenMove,
+        bestCompletedScored,
+        pieceProposalPlan,
+      );
+      if (altNote) adoptedProposal.altCandidateNoteJa = altNote;
+    }
 
     const resignReasonAsync = evaluateGracefulResignation(
       state,
@@ -29597,6 +29676,16 @@ export function chooseAIMove(
           engineOpts.thinkingMode,
         )
       : undefined;
+    if (adoptedProposal && engineOpts.thinkingMode === 'piece_autonomy') {
+      const altNote = buildAltCandidateNoteJa(
+        state.board,
+        side,
+        chosenMove,
+        scored,
+        pieceProposalPlan,
+      );
+      if (altNote) adoptedProposal.altCandidateNoteJa = altNote;
+    }
 
     const resignReasonSync = evaluateGracefulResignation(
       state,

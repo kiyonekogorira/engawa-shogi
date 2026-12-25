@@ -523,6 +523,14 @@ export function SideNameplateCard({
                     ※ {activeAdopted.riskNoteJa}
                   </span>
                 )}
+                {isAutonomyMove && activeAdopted.altCandidateNoteJa && (
+                  <span
+                    data-testid={testId ? `${testId}-alt-note` : undefined}
+                    className="text-[11px] font-medium text-[#6B5B4B] break-words leading-snug"
+                    style={{overflowWrap: 'break-word'}}>
+                    {activeAdopted.altCandidateNoteJa}
+                  </span>
+                )}
               </>
             ) : activePreview ? (
               <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 min-w-0">
