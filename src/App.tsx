@@ -2,7 +2,6 @@
 /* eslint-disable */
 import {
   ArrowLeft,
-  Check,
   HelpCircle,
   Home,
   Info,
@@ -187,6 +186,7 @@ import {
   KifuTransitionKind,
   PromotionModal,
 } from './ShogiModals';
+import {ShareModal} from './ShareModal';
 import {
   BoardFlankKomadai,
   ClockDisplayValue,
@@ -5181,79 +5181,11 @@ export default function App() {
   const settingsPopoverRef = useRef<HTMLDivElement>(null);
   const settingsBtnRef = useRef<HTMLButtonElement>(null);
 
-  // アプリURL共有（スマホはOS共有メニュー、PC等はURLコピー）
-  const [shareFeedback, setShareFeedback] = useState<'idle' | 'copied'>('idle');
-  const shareFeedbackTimerRef = useRef<number | null>(null);
-  useEffect(() => {
-    return () => {
-      if (shareFeedbackTimerRef.current !== null) {
-        window.clearTimeout(shareFeedbackTimerRef.current);
-      }
-    };
-  }, []);
-
-  const handleShareApp = useCallback(async () => {
+  // 共有モーダル（QRコード・URLコピー・OS共有・新しいタブ＋但し書き）
+  const [isShareModalOpen, setIsShareModalOpen] = useState(false);
+  const handleShareApp = useCallback(() => {
     gameAudio.playCrispClick();
-    const shareUrl = window.location.href;
-    const shareData = {
-      title: '縁側将棋',
-      text: 'ブラウザですぐ遊べる将棋アプリ「縁側将棋」',
-      url: shareUrl,
-    };
-
-    // Web Share API 対応端末（iPhone / Android 等）は共有メニューを開く
-    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
-      try {
-        await navigator.share(shareData);
-        return;
-      } catch (err) {
-        // ユーザーが共有メニューを閉じた場合は何もしない
-        if (err instanceof DOMException && err.name === 'AbortError') {
-          return;
-        }
-      }
-    }
-
-    // 非対応端末（PC等）や共有失敗時はURLをクリップボードへコピー
-    let copied = false;
-    if (
-      typeof navigator !== 'undefined' &&
-      navigator.clipboard &&
-      typeof navigator.clipboard.writeText === 'function'
-    ) {
-      try {
-        await navigator.clipboard.writeText(shareUrl);
-        copied = true;
-      } catch {
-        copied = false;
-      }
-    }
-    if (!copied && typeof document !== 'undefined') {
-      try {
-        const textarea = document.createElement('textarea');
-        textarea.value = shareUrl;
-        textarea.setAttribute('readonly', '');
-        textarea.style.position = 'fixed';
-        textarea.style.opacity = '0';
-        document.body.appendChild(textarea);
-        textarea.select();
-        copied = document.execCommand('copy');
-        document.body.removeChild(textarea);
-      } catch {
-        copied = false;
-      }
-    }
-
-    if (copied) {
-      setShareFeedback('copied');
-      if (shareFeedbackTimerRef.current !== null) {
-        window.clearTimeout(shareFeedbackTimerRef.current);
-      }
-      shareFeedbackTimerRef.current = window.setTimeout(() => {
-        setShareFeedback('idle');
-        shareFeedbackTimerRef.current = null;
-      }, 2000);
-    }
+    setIsShareModalOpen(true);
   }, []);
 
   const [maximConfig, setMaximConfig] =
@@ -14771,19 +14703,11 @@ export default function App() {
                 type="button"
                 onClick={handleShareApp}
                 data-testid="settings-share-button"
-                title="このアプリを共有（スマホは共有メニュー／PCはURLコピー）"
+                title="QRコード・URLコピー・共有メニューを開く"
                 aria-label="アプリを共有"
-                className={`h-7 px-2 rounded-md border text-xs font-bold inline-flex items-center gap-1 whitespace-nowrap transition-colors ${
-                  shareFeedback === 'copied'
-                    ? 'bg-[#065F46] border-[#6EE7B7] text-[#ECFDF5]'
-                    : 'bg-[#EFE5CE] hover:bg-[#E2D3B2] border-[#C7B089] text-[#3A2C21]'
-                }`}>
-                {shareFeedback === 'copied' ? (
-                  <Check size={13} className="shrink-0" />
-                ) : (
-                  <Share2 size={13} className="shrink-0" />
-                )}
-                <span>{shareFeedback === 'copied' ? 'コピー済' : '共有'}</span>
+                className="h-7 px-2 rounded-md border text-xs font-bold inline-flex items-center gap-1 whitespace-nowrap transition-colors bg-[#EFE5CE] hover:bg-[#E2D3B2] border-[#C7B089] text-[#3A2C21]">
+                <Share2 size={13} className="shrink-0" />
+                <span>共有</span>
               </button>
               <button
                 onClick={() => setIsSettingsOpen(false)}
@@ -17232,19 +17156,11 @@ export default function App() {
               type="button"
               onClick={handleShareApp}
               data-testid="title-share-button"
-              title="このアプリを共有（スマホは共有メニュー／PCはURLコピー）"
+              title="QRコード・URLコピー・共有メニューを開く"
               aria-label="縁側将棋を共有"
-              className={`absolute top-3 right-3 [@media(max-height:450px)]:top-2.5 [@media(max-height:450px)]:right-2.5 min-h-[34px] px-2.5 rounded-full border text-xs font-extrabold inline-flex items-center gap-1 whitespace-nowrap shadow-sm transition-colors ${
-                shareFeedback === 'copied'
-                  ? 'bg-[#065F46] border-[#6EE7B7] text-[#ECFDF5]'
-                  : 'bg-[#EFE5CE] hover:bg-[#E3D3B3] border-[#B59A72] text-[#2E2117]'
-              }`}>
-              {shareFeedback === 'copied' ? (
-                <Check size={14} className="shrink-0" />
-              ) : (
-                <Share2 size={14} className="shrink-0" />
-              )}
-              <span>{shareFeedback === 'copied' ? 'コピー済' : '共有'}</span>
+              className="absolute top-3 right-3 [@media(max-height:450px)]:top-2.5 [@media(max-height:450px)]:right-2.5 min-h-[34px] px-2.5 rounded-full border text-xs font-extrabold inline-flex items-center gap-1 whitespace-nowrap shadow-sm transition-colors bg-[#EFE5CE] hover:bg-[#E3D3B3] border-[#B59A72] text-[#2E2117]">
+              <Share2 size={14} className="shrink-0" />
+              <span>共有</span>
             </button>
             {/* Folding fan victory crest (hidden on short landscape screens to keep CTA above fold) */}
             {assets['victory_crest_icon'] && (
@@ -18363,6 +18279,12 @@ export default function App() {
           </div>
         </MenuOverlay>
       )}
+
+      <ShareModal
+        isOpen={isShareModalOpen}
+        onClose={() => setIsShareModalOpen(false)}
+        onPlayClick={() => gameAudio.playCrispClick()}
+      />
     </div>
   );
 }
