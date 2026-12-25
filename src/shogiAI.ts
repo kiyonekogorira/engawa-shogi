@@ -169,6 +169,9 @@ const KC_AUTONOMY_CLAMP = 55;
 const COMBINED_PREF_CAP = 95; // Strictly < PAWN (100cp)
 const NEAR_EQUAL_STYLE_GATE = 120;
 const MAX_STYLE_PAWN_LAG = 95;
+/** フェーズ3 (R3-2): piece_autonomy 専用の互角帯ゲート（上限 50cp 未満）。
+ * 探索スコアが最善からこの幅を超える手は、格言や好みの正の加点では絶対に選ばない。 */
+const PIECE_AUTONOMY_EQUAL_BAND = 40;
 
 const POSITIONAL_PERSONALITY_CLAMP = 380;
 const KING_ENDGAME_MAX_CLAMP = 600;
@@ -16532,6 +16535,53 @@ interface SearchContext {
   /** Counter-Move Table (`${side}|${prevOpponentMoveKey}` -> best quiet refutation moveKey). */
   counterMoves: Map<string, string>;
   history: Int32Array;
+  /** フェーズ3 (R3-1): piece_autonomy の格言一致・軽い捨て駒・両取り・建設的ブロック候補（最大6手）。
+   * 探索スコアの水増しをせず、ルート探索でフルウィンドウ（LMR免除相当）で深く読むためだけに使う。 */
+  exemptRootMoveKeys?: Set<string>;
+}
+
+/**
+ * フェーズ3 (R3-1): piece_autonomy 用の「読む前の探索優先対象（最大 maxCount 手）」を抽出する。
+ * TT の独立性を壊さず、軽い捨て駒（mild_sac）・建設的ブロック・両取り・格言一致手を
+ * ルート探索のフルウィンドウでしっかり読み切る。
+ */
+function collectPieceAutonomyLmrExemptKeys(
+  plan: PieceProposalPlan | null | undefined,
+  maxCount = 6,
+): Set<string> | undefined {
+  if (!plan || plan.byMoveKey.size === 0) return undefined;
+  const ranked: Array<{key: string; priority: number}> = [];
+  for (const [mKey, prop] of plan.byMoveKey.entries()) {
+    if (prop.allMatchedMaximsDisabled) continue;
+    const rs = prop.riskSignals;
+    if (rs?.seeRisk === 'heavy_loss') continue;
+    const isMildSac = rs?.seeRisk === 'mild_sac';
+    const isConstructiveBlock = Boolean(rs?.selfBlockConstructive);
+    const isForkMaxim = Boolean(
+      prop.matchedMaximIds?.some(
+        (id) =>
+          id === 'silver_wariuchi_fork' ||
+          id === 'knight_fork_fundoshi' ||
+          id === 'drop_fork_tesuji',
+      ),
+    );
+    const hasMaxim = Boolean(prop.matchedMaximIds && prop.matchedMaximIds.length > 0);
+    if (!isMildSac && !isConstructiveBlock && !isForkMaxim && !hasMaxim) continue;
+    let priority = prop.score;
+    if (isMildSac) priority += 200;
+    if (isForkMaxim) priority += 180;
+    if (isConstructiveBlock) priority += 120;
+    if (hasMaxim) priority += 40;
+    ranked.push({key: mKey, priority});
+  }
+  if (ranked.length === 0) return undefined;
+  ranked.sort((a, b) => b.priority - a.priority);
+  const result = new Set<string>();
+  const limit = Math.min(maxCount, ranked.length);
+  for (let i = 0; i < limit; i++) {
+    result.add(ranked[i].key);
+  }
+  return result;
 }
 
 /**
@@ -22553,11 +22603,16 @@ function applyKingCommanderRootAutonomy(
     );
 
     const rawBase = entry.rawSearchScore ?? entry.score;
+    // フェーズ3 (R3-2): piece_autonomy は互角帯（PIECE_AUTONOMY_EQUAL_BAND = 40cp）内のみ正の格言・好みを適用。
+    // king_commander はクラシック保護版として従来の NEAR_EQUAL_STYLE_GATE (120cp) を維持する。
+    const equalGateCp = isPieceAutonomyMode
+      ? PIECE_AUTONOMY_EQUAL_BAND
+      : NEAR_EQUAL_STYLE_GATE;
     const withinNearEqualGate =
       bestNonMateSearchScore <= -MATE_SCORE_GUARD ||
-      bestNonMateSearchScore - rawBase <= NEAR_EQUAL_STYLE_GATE;
-    // Near-equal score gate: never grant positive autonomy lift to moves > 120cp worse
-    // than the top non-mate search move (negative anti-loop/zero-purpose penalties still run!).
+      bestNonMateSearchScore - rawBase <= equalGateCp;
+    // Near-equal score gate: never grant positive autonomy lift to moves beyond the equal band
+    // from the top non-mate search move (negative anti-loop/zero-purpose penalties still run!).
     const effectiveAutoPref =
       prefDelta > 0 && !withinNearEqualGate ? 0 : prefDelta;
     entry.autonomyPrefDelta = effectiveAutoPref;
@@ -22615,6 +22670,7 @@ function applySoftPrefWithCombinedCap(
 function enforceStyleAutonomyPawnCap(
   scored: RootScoredMove[],
   bestNonMateSearchScore: number,
+  maxLagCp = MAX_STYLE_PAWN_LAG,
 ): void {
   if (bestNonMateSearchScore <= -MATE_SCORE_GUARD) return;
 
@@ -22663,7 +22719,7 @@ function enforceStyleAutonomyPawnCap(
         Math.abs(e.rawSearchScore) <= MATE_SCORE_GUARD &&
         !e.isSeeBlunder &&
         !e.backtrackPenalized &&
-        bestNonMateSearchScore - e.rawSearchScore <= MAX_STYLE_PAWN_LAG
+        bestNonMateSearchScore - e.rawSearchScore <= maxLagCp
       ) {
         if (e.score > bestAnchorScore) {
           bestAnchorScore = e.score;
@@ -22683,7 +22739,7 @@ function enforceStyleAutonomyPawnCap(
       e.rawSearchScore !== undefined &&
       Math.abs(e.rawSearchScore) <= MATE_SCORE_GUARD &&
       !e.isSeeBlunder &&
-      bestNonMateSearchScore - e.rawSearchScore > MAX_STYLE_PAWN_LAG
+      bestNonMateSearchScore - e.rawSearchScore > maxLagCp
     ) {
       // Moves > 95cp worse than the pre-style baseline may never overtake via positive preference
       e.lagCapped = true;
@@ -27903,6 +27959,22 @@ export async function chooseAIMoveAsync(
     }
   }
 
+  // フェーズ3 (R3-1): piece_autonomy の格言一致・軽い捨て駒・両取り・建設的ブロック候補（最大6手）を保証＆LMR免除対象へ登録
+  const exemptRootMoveKeysAsync =
+    engineOpts.thinkingMode === 'piece_autonomy'
+      ? collectPieceAutonomyLmrExemptKeys(pieceProposalPlan, 6)
+      : undefined;
+  if (exemptRootMoveKeysAsync && exemptRootMoveKeysAsync.size > 0) {
+    for (let i = rootLimit; i < preOrdered.length; i++) {
+      const m = preOrdered[i].move;
+      const k = getDefenseMoveKey(m);
+      if (exemptRootMoveKeysAsync.has(k) && !rootCandKeys.has(k)) {
+        rootCandidates.push(m);
+        rootCandKeys.add(k);
+      }
+    }
+  }
+
   const ctx: SearchContext = {
     perspective: side,
     difficulty,
@@ -27921,6 +27993,7 @@ export async function chooseAIMoveAsync(
     killers: Array.from({length: 24}, () => [null, null]),
     counterMoves: new Map<string, string>(),
     history: createHistoryTable(),
+    exemptRootMoveKeys: exemptRootMoveKeysAsync,
   };
   const rootBiasW = TACTICAL_BIAS_WEIGHTS[engineOpts.tacticalBias];
 
@@ -27976,7 +28049,11 @@ export async function chooseAIMoveAsync(
               moveKey,
               i === 0,
             );
-          } else if (i === 0 || difficulty === 'beginner') {
+          } else if (
+            i === 0 ||
+            difficulty === 'beginner' ||
+            Boolean(ctx.exemptRootMoveKeys?.has(moveKey))
+          ) {
             score = -enhancedAlphaBeta(
               nb,
               nh,
@@ -27991,7 +28068,7 @@ export async function chooseAIMoveAsync(
               0,
               true,
               moveKey,
-              i === 0,
+              i === 0 || Boolean(ctx.exemptRootMoveKeys?.has(moveKey)),
             );
           } else {
             // Root PVS null-window scout + full re-search on improvement
@@ -28311,7 +28388,13 @@ export async function chooseAIMoveAsync(
         pieceProposalPlan,
       );
     }
-    enforceStyleAutonomyPawnCap(bestCompletedScored, bestNonMateSearchScoreAsync);
+    enforceStyleAutonomyPawnCap(
+      bestCompletedScored,
+      bestNonMateSearchScoreAsync,
+      engineOpts.thinkingMode === 'piece_autonomy'
+        ? PIECE_AUTONOMY_EQUAL_BAND
+        : MAX_STYLE_PAWN_LAG,
+    );
     for (let i = 0; i < bestCompletedScored.length; i++) {
       const e = bestCompletedScored[i];
       if (e.pendingCheckBonus && e.pendingCheckBonus > 0) {
@@ -28800,6 +28883,22 @@ export function chooseAIMove(
     }
   }
 
+  // フェーズ3 (R3-1): piece_autonomy の格言一致・軽い捨て駒・両取り・建設的ブロック候補（最大6手）を保証＆LMR免除対象へ登録（同期版）
+  const exemptRootMoveKeysSync =
+    engineOpts.thinkingMode === 'piece_autonomy'
+      ? collectPieceAutonomyLmrExemptKeys(pieceProposalPlan, 6)
+      : undefined;
+  if (exemptRootMoveKeysSync && exemptRootMoveKeysSync.size > 0) {
+    for (let i = rootLimit; i < preOrdered.length; i++) {
+      const m = preOrdered[i].move;
+      const k = getDefenseMoveKey(m);
+      if (exemptRootMoveKeysSync.has(k) && !candKeys.has(k)) {
+        candidates.push(m);
+        candKeys.add(k);
+      }
+    }
+  }
+
   const ctx: SearchContext = {
     perspective: side,
     difficulty,
@@ -28818,6 +28917,7 @@ export function chooseAIMove(
     killers: Array.from({length: 24}, () => [null, null]),
     counterMoves: new Map<string, string>(),
     history: createHistoryTable(),
+    exemptRootMoveKeys: exemptRootMoveKeysSync,
   };
   const rootBiasW = TACTICAL_BIAS_WEIGHTS[engineOpts.tacticalBias];
 
@@ -28868,7 +28968,11 @@ export function chooseAIMove(
               moveKey,
               i === 0,
             );
-          } else if (i === 0 || difficulty === 'beginner') {
+          } else if (
+            i === 0 ||
+            difficulty === 'beginner' ||
+            Boolean(ctx.exemptRootMoveKeys?.has(moveKey))
+          ) {
             val = -enhancedAlphaBeta(
               nb,
               nh,
@@ -28883,7 +28987,7 @@ export function chooseAIMove(
               0,
               true,
               moveKey,
-              i === 0,
+              i === 0 || Boolean(ctx.exemptRootMoveKeys?.has(moveKey)),
             );
           } else {
             val = -enhancedAlphaBeta(
@@ -29141,7 +29245,13 @@ export function chooseAIMove(
         pieceProposalPlan,
       );
     }
-    enforceStyleAutonomyPawnCap(scored, bestNonMateSearchScoreSync);
+    enforceStyleAutonomyPawnCap(
+      scored,
+      bestNonMateSearchScoreSync,
+      engineOpts.thinkingMode === 'piece_autonomy'
+        ? PIECE_AUTONOMY_EQUAL_BAND
+        : MAX_STYLE_PAWN_LAG,
+    );
     for (let i = 0; i < scored.length; i++) {
       const e = scored[i];
       if (e.pendingCheckBonus && e.pendingCheckBonus > 0) {
