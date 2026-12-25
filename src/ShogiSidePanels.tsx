@@ -193,8 +193,8 @@ export function SideNameplateCard({
           ? 'bg-[#FFF9ED] border-amber-600/80 ring-1 ring-amber-500/40'
           : 'bg-[#F8F1E4] border-[#C8B290]'
       }`}>
-      {/* Row 1: Side mark + steady active/thinking badge + clock */}
-      <div className="flex items-center justify-between gap-1.5 text-xs [@media(max-height:450px)]:text-[11.5px] leading-tight">
+      {/* Row 1: Side mark + steady active/thinking badge + clock (fixed height prevents vertical jitter!) */}
+      <div className="flex items-center justify-between gap-1.5 h-[22px] [@media(max-height:450px)]:h-[20px] text-xs [@media(max-height:450px)]:text-[11.5px] leading-tight shrink-0">
         <div className="flex items-center gap-1.5 min-w-0">
           <span
             className={`font-extrabold whitespace-nowrap ${
