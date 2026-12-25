@@ -27732,6 +27732,7 @@ export async function chooseAIMoveAsync(
   const isCancelled = options?.isCancelled ?? (() => false);
   if (isCancelled()) return null;
 
+  lastSearchStats.safetyGate = createEmptySafetyGateStats();
   const engineOpts = resolveAIOptions(options?.engineOptions);
   const side = state.turn;
   const opp = oppositeSide(side);
@@ -28024,10 +28025,20 @@ export async function chooseAIMoveAsync(
   }
 
   // フェーズ3 (R3-1): piece_autonomy の格言一致・軽い捨て駒・両取り・建設的ブロック候補（最大6手）を保証＆LMR免除対象へ登録
-  const exemptRootMoveKeysAsync =
+  // フェーズ4 (R4-2): 全3方式共通で、大駒危機（boostMajorCrisisAsync）時は安全な大駒救出手（最大4手）もフルウィンドウ対象へ吸収
+  let exemptRootMoveKeysAsync =
     engineOpts.thinkingMode === 'piece_autonomy'
       ? collectPieceAutonomyLmrExemptKeys(pieceProposalPlan, 6)
       : undefined;
+  if (boostMajorCrisisAsync && rootRescueBundle.safeRescueKeys.size > 0) {
+    if (!exemptRootMoveKeysAsync) exemptRootMoveKeysAsync = new Set<string>();
+    let addedRescue = 0;
+    for (const k of rootRescueBundle.safeRescueKeys) {
+      if (addedRescue >= 4) break;
+      exemptRootMoveKeysAsync.add(k);
+      addedRescue += 1;
+    }
+  }
   if (exemptRootMoveKeysAsync && exemptRootMoveKeysAsync.size > 0) {
     for (let i = rootLimit; i < preOrdered.length; i++) {
       const m = preOrdered[i].move;
@@ -28664,6 +28675,7 @@ export function chooseAIMove(
   assistOn = false,
   options?: ChooseAIMoveOptions,
 ): AIDecision {
+  lastSearchStats.safetyGate = createEmptySafetyGateStats();
   const engineOpts = resolveAIOptions(options?.engineOptions);
   const side = state.turn;
   const opp = oppositeSide(side);
@@ -28949,10 +28961,20 @@ export function chooseAIMove(
   }
 
   // フェーズ3 (R3-1): piece_autonomy の格言一致・軽い捨て駒・両取り・建設的ブロック候補（最大6手）を保証＆LMR免除対象へ登録（同期版）
-  const exemptRootMoveKeysSync =
+  // フェーズ4 (R4-2): 全3方式共通で、大駒危機（boostMajorCrisisSync）時は安全な大駒救出手（最大4手）もフルウィンドウ対象へ吸収
+  let exemptRootMoveKeysSync =
     engineOpts.thinkingMode === 'piece_autonomy'
       ? collectPieceAutonomyLmrExemptKeys(pieceProposalPlan, 6)
       : undefined;
+  if (boostMajorCrisisSync && syncRescueBundle.safeRescueKeys.size > 0) {
+    if (!exemptRootMoveKeysSync) exemptRootMoveKeysSync = new Set<string>();
+    let addedRescue = 0;
+    for (const k of syncRescueBundle.safeRescueKeys) {
+      if (addedRescue >= 4) break;
+      exemptRootMoveKeysSync.add(k);
+      addedRescue += 1;
+    }
+  }
   if (exemptRootMoveKeysSync && exemptRootMoveKeysSync.size > 0) {
     for (let i = rootLimit; i < preOrdered.length; i++) {
       const m = preOrdered[i].move;
