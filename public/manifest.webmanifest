@@ -1,0 +1,20 @@
+{
+  "name": "縁側将棋",
+  "short_name": "縁側将棋",
+  "description": "温かな縁側で楽しむ、公式ルール準拠の本格一人用将棋アプリ（3つの思考方式・駒の知恵帳・AI観戦対応）",
+  "lang": "ja",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#241C15",
+  "theme_color": "#2A1F16",
+  "icons": [
+    {
+      "src": "./assets/images/victory_crest_icon.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}
