@@ -14392,6 +14392,61 @@ export default function App() {
     );
   };
 
+  // 観戦中の画面スリープ防止（Screen Wake Lock API — 対応端末のみ、一時停止・終局で自動解放）
+  useEffect(() => {
+    const shouldKeepAwake =
+      isSpectatorMode && gameState.status === 'PLAYING' && !spectatorPaused;
+    if (!shouldKeepAwake) return;
+    if (typeof navigator === 'undefined') return;
+    const wakeLockApi = (
+      navigator as Navigator & {
+        wakeLock?: {
+          request: (type: 'screen') => Promise<{
+            released: boolean;
+            release: () => Promise<void>;
+          }>;
+        };
+      }
+    ).wakeLock;
+    if (!wakeLockApi || typeof wakeLockApi.request !== 'function') return;
+
+    let cancelled = false;
+    let sentinel: {released: boolean; release: () => Promise<void>} | null =
+      null;
+
+    const acquire = async () => {
+      if (cancelled || document.visibilityState !== 'visible') return;
+      try {
+        if (sentinel && !sentinel.released) return;
+        const lock = await wakeLockApi.request('screen');
+        if (cancelled) {
+          lock.release().catch(() => {});
+          return;
+        }
+        sentinel = lock;
+      } catch {
+        // 省電力モードやブラウザ制限で拒否された場合は静かに無視
+      }
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        acquire();
+      }
+    };
+
+    acquire();
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      cancelled = true;
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      if (sentinel && !sentinel.released) {
+        sentinel.release().catch(() => {});
+        sentinel = null;
+      }
+    };
+  }, [isSpectatorMode, gameState.status, spectatorPaused]);
+
   // スマホ縦画面でアシストが発生／解消したときに下部タブを自動切替（盤面サイズは1pxも変わらない）
   const hasPortraitAssist =
     topAssistResolved.activeTab !== null ||
@@ -14602,6 +14657,66 @@ export default function App() {
       <div
         data-testid="portrait-bottom-dock"
         className="flex-1 min-h-[164px] w-full max-w-full flex flex-col overflow-hidden bg-[#F7F1E3] text-[#1D140D] border-t border-[#6E4D2D]">
+        {/* スマホ縦画面：終局時の「投了せず続行」「敗勢側を持って粘る」「分岐点」を盤の上から下部ドック内の1行横スクロールへ収納 */}
+        {isResignEnded &&
+          aftermathBarVisible &&
+          activeResignDiagnosis &&
+          resignReason &&
+          !isResultModalOpen && (
+            <div
+              data-testid="portrait-resign-dock-bar"
+              className="w-full shrink-0 px-2 py-1 bg-[#FFFBF0] border-b border-[#D97706]/55 flex items-center gap-1.5 overflow-x-auto touch-pan-x">
+              {canOfferAiResignContinue && (
+                <>
+                  <button
+                    type="button"
+                    onClick={handleContinueWithoutResign}
+                    data-testid="portrait-continue-no-resign-btn"
+                    className="h-[26px] px-2 shrink-0 rounded-md border border-[#047857] bg-[#065F46] text-[#ECFDF5] text-[11px] font-extrabold whitespace-nowrap">
+                    投了せず続行
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleTakeOverLosingSide}
+                    data-testid="portrait-takeover-losing-btn"
+                    className="h-[26px] px-2 shrink-0 rounded-md border border-[#B45309] bg-[#D97706] text-[#FFFBEB] text-[11px] font-extrabold whitespace-nowrap">
+                    敗勢側で粘る
+                  </button>
+                </>
+              )}
+              {activeResignDiagnosis.turningPoints.map((tp) => (
+                <button
+                  key={`${tp.moveNumber}-${tp.reasonLabel}`}
+                  type="button"
+                  onClick={() =>
+                    jumpToPlyWithPreview(tp.moveNumber, {
+                      closeModals: true,
+                      soundOverride: 'wood',
+                    })
+                  }
+                  className="h-[26px] px-2 shrink-0 rounded-md border border-[#D97706]/65 bg-[#FEF3C7] text-[#78350F] text-[11px] font-bold whitespace-nowrap">
+                  {tp.displayText}へ
+                </button>
+              ))}
+              {activeResignDiagnosis.chips.map((chip) => {
+                const st = getResignChipStyle(chip.highlightType);
+                const isActive = activeResignChipId === chip.id;
+                return (
+                  <button
+                    key={chip.id}
+                    type="button"
+                    onClick={() => handleToggleResignChip(chip, false)}
+                    aria-pressed={isActive}
+                    className={`h-[26px] px-2 shrink-0 rounded-md border text-[11px] font-bold whitespace-nowrap ${
+                      isActive ? st.active : st.idle
+                    }`}>
+                    {chip.label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
         {/* 途中局面プレビュー中のみ「対局に戻る」ボタンを表示（通常操作は上部ヘッダーに集約して重複と横スクロールを解消） */}
         {(isPlaying || isMatchEnded) && isMidGamePreview && (
           <div className="w-full h-[36px] shrink-0 px-2 bg-[#2A1F16] border-b border-[#6E4D2D] flex items-center justify-center">
@@ -16426,6 +16541,72 @@ export default function App() {
                 </button>
               </div>
             </div>
+          ) : isPortraitViewport ? (
+            /* スマホ縦画面：終局バーを絶対折り返さない超スリム1行に整理（詳細は下部ドックへ収納） */
+            <div
+              data-testid="portrait-aftermath-slim-bar"
+              className="w-full min-w-0 flex items-center justify-between gap-1.5 overflow-hidden">
+              <div className="flex items-center gap-1 min-w-0">
+                <span
+                  className={`h-[24px] px-2 inline-flex items-center justify-center rounded text-[11px] font-extrabold whitespace-nowrap shrink-0 ${
+                    endSummary.isSpectator
+                      ? endSummary.outcome === 'DRAW'
+                        ? 'bg-[#5C4430] text-[#F7F1E3]'
+                        : 'bg-[#B45309] text-[#FFFBEB]'
+                      : endSummary.outcome === 'WIN'
+                        ? 'bg-[#B45309] text-[#FFFBEB]'
+                        : endSummary.outcome === 'DRAW'
+                          ? 'bg-[#5C4430] text-[#F7F1E3]'
+                          : 'bg-[#BA2B20] text-[#FFFBEB]'
+                  }`}>
+                  {endSummary.isSpectator
+                    ? endSummary.outcome === 'DRAW'
+                      ? '引分'
+                      : '観戦終局'
+                    : endSummary.outcome === 'WIN'
+                      ? '勝利'
+                      : endSummary.outcome === 'DRAW'
+                        ? '引分'
+                        : '終局'}
+                </span>
+                <span className="h-[24px] px-1.5 inline-flex items-center justify-center rounded bg-[#E6D6B5] border border-[#C7B089] text-[11px] font-bold text-[#4A3828] whitespace-nowrap shrink-0 tabular-nums">
+                  {endSummary.moves}手
+                </span>
+              </div>
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    gameAudio.playCrispClick();
+                    setIsResultModalOpen(true);
+                  }}
+                  data-testid="portrait-open-result-button"
+                  className="h-[26px] px-2 rounded-md bg-[#BA2B20] text-[#FFFBEB] text-[11px] font-extrabold whitespace-nowrap">
+                  結果
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    gameAudio.playCrispClick();
+                    if (gameState.status === 'VICTORY') resetGame();
+                    else initGame();
+                  }}
+                  data-testid="portrait-quick-rematch-button"
+                  className="h-[26px] px-2 rounded-md bg-[#8D5B2B] text-[#FFFBEB] text-[11px] font-extrabold whitespace-nowrap">
+                  もう一局
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    gameAudio.playCrispClick();
+                    setIsSettingsOpen((prev) => !prev);
+                  }}
+                  aria-label="設定"
+                  className="h-[26px] px-2 rounded-md bg-[#EFE5CE] border border-[#8D5B2B] text-[#2E2117] text-[11px] font-bold whitespace-nowrap">
+                  設定
+                </button>
+              </div>
+            </div>
           ) : (
             /* Refined Japanese washi-styled Aftermath Bar (終局直後・最終局面) — Harmonious single row on lg:+, compact 2 rows on <lg: */
             <div className="w-full min-w-0 flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
@@ -16595,8 +16776,9 @@ export default function App() {
         </header>
       )}
 
-      {/* NON-BLOCKING RESIGNATION DIAGNOSIS & INTERACTIVE REVIEW STRIP (Docked outside canvas, zero board obstruction!) */}
-      {isResignEnded &&
+      {/* NON-BLOCKING RESIGNATION DIAGNOSIS & INTERACTIVE REVIEW STRIP (Landscape only; portrait places it as a 1-row strip inside bottom dock) */}
+      {!isPortraitViewport &&
+        isResignEnded &&
         aftermathBarVisible &&
         activeResignDiagnosis &&
         resignReason &&
@@ -16800,58 +16982,7 @@ export default function App() {
                   </div>
                 )}
 
-              {/* PORTRAIT ONLY: Slim Board-Top Notice Strip (OUTSIDE canvas) */}
-              {isPortraitViewport && (isPlaying || isMatchEnded) && (
-                <div
-                  data-testid="board-notice-strip"
-                  className={`w-full min-h-[30px] shrink-0 px-2 py-0.5 flex items-center justify-center gap-1.5 overflow-hidden border-b transition-colors ${
-                    boardNotice
-                      ? boardNotice.tone === 'topChanceGold'
-                        ? 'bg-gradient-to-r from-amber-700 via-emerald-800 to-emerald-700 border-amber-400/80 text-amber-50'
-                        : boardNotice.tone === 'topChanceEmerald' ||
-                            boardNotice.tone === 'emerald'
-                          ? 'bg-emerald-900 border-emerald-400/70 text-emerald-50'
-                          : boardNotice.tone === 'bottomDangerRed' ||
-                              boardNotice.tone === 'vermilion'
-                            ? 'bg-red-900 border-red-400/75 text-red-50'
-                            : boardNotice.tone === 'bottomDangerOrange' ||
-                                boardNotice.tone === 'amberRed'
-                              ? 'bg-orange-800 border-orange-300/75 text-orange-50'
-                              : boardNotice.tone === 'roseCrimson'
-                                ? 'bg-[#881337] border-[#FDA4AF]/70 text-[#FFF1F2]'
-                                : boardNotice.tone === 'goldDouble'
-                                  ? 'bg-[#92400E] border-[#FDE047]/80 text-[#FEF9C3]'
-                                  : boardNotice.tone === 'gold'
-                                    ? 'bg-[#78350F] border-[#FCD34D]/70 text-[#FEF3C7]'
-                                    : 'bg-[#3A2B1F] border-[#8D5B2B] text-[#F7F1E3]'
-                      : 'bg-[#1D150F] border-[#4A3625]/70 text-[#E5D5B5]'
-                  }`}>
-                  {boardNotice ? (
-                    <>
-                      <span
-                        className="px-1.5 py-0.5 rounded bg-[#241C15]/50 text-[11px] font-extrabold leading-none whitespace-nowrap shrink-0"
-                        style={{fontFamily: THEME.fontSerif}}>
-                        {boardNotice.title}
-                      </span>
-                      {boardNotice.detail && (
-                        <span className="text-xs font-bold leading-snug break-words">
-                          {boardNotice.detail}
-                        </span>
-                      )}
-                    </>
-                  ) : (
-                    <span className="text-xs font-medium truncate">
-                      {isReviewingPly && reviewPlyIndex !== null
-                        ? reviewedKifuEntry
-                          ? `局面確認：${reviewPlyIndex}手目 ${reviewedKifuEntry.notation}`
-                          : `局面確認：${reviewPlyIndex}手目`
-                        : isMatchEnded && endSummary
-                          ? `${endSummary.shortTitle}（全${endSummary.moves}手）`
-                          : hudMirror.lastNotation}
-                    </span>
-                  )}
-                </div>
-              )}
+              {/* PORTRAIT ONLY: Slim Board-Top Notice Strip removed so board & bottom dock stay spacious (latest move/reason live in bottom dock) */}
 
               {/* UNIFIED BOARD + KOMADAI STAGE BACKDROP (Engawa Tatami Mat spanning Left Komadai + Board + Right Komadai) */}
               <div className="flex-1 min-w-0 min-h-0 flex p-1 [@media(max-height:450px)]:p-0.5 overflow-hidden bg-[#241C15]">
