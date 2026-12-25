@@ -152,6 +152,7 @@ import {
   MateAnalysis,
   MateTsumeroAnalysis,
   oppositeSide,
+  PIECE_KANJI,
   ShogiMove,
   ShogiState,
   Side,
@@ -4653,14 +4654,10 @@ export default function App() {
     return () => window.removeEventListener('resize', measure);
   }, [assetsReady, isPortraitViewport]);
 
-  // Landscape renders a strictly 1:1 board-only canvas flanked by Left/Right dark columns;
-  // Portrait keeps the 768x1152 stacked board + trays canvas.
-  const canvasWidth = isPortraitViewport
-    ? (getConfig('portraitCanvasWidth') as number)
-    : 768;
-  const canvasHeight = isPortraitViewport
-    ? (getConfig('portraitCanvasHeight') as number)
-    : 768;
+  // Landscape and Portrait both use the strictly 1:1 board-only canvas (768x768)
+  // so portrait keeps the board at maximum square size without shrinking when assist updates.
+  const canvasWidth = 768;
+  const canvasHeight = 768;
 
   // Strictly aspect-locked display dimensions computed from actual stage space (NEVER squashed!)
   const fittedCanvasSize = useMemo<{w: number; h: number} | null>(() => {
@@ -5180,6 +5177,12 @@ export default function App() {
   isSettingsOpenRef.current = isSettingsOpen;
   const settingsPopoverRef = useRef<HTMLDivElement>(null);
   const settingsBtnRef = useRef<HTMLButtonElement>(null);
+
+  // 縦画面（スマホ）下部ドックのタブ（思考・理由 / アシスト / 棋譜）
+  const [portraitDockTab, setPortraitDockTab] = useState<
+    'reason' | 'assist' | 'kifu'
+  >('reason');
+  const prevHasPortraitAssistRef = useRef(false);
 
   // 共有モーダル（QRコード・URLコピー・OS共有・新しいタブ＋但し書き）
   const [isShareModalOpen, setIsShareModalOpen] = useState(false);
@@ -12769,7 +12772,7 @@ export default function App() {
             data-attack-level={aa.level}
             data-undefended-threat={isUndefended ? 'true' : 'false'}
             data-threat-kind={aa.threatKind ?? ''}
-            className={`w-full max-w-full max-h-[30dvh] overflow-y-auto overflow-x-hidden px-2.5 py-1.5 text-[#134E4A] z-20 shrink-0 shadow ${
+            className={`w-full max-w-full overflow-x-hidden px-2.5 py-1.5 text-[#134E4A] z-20 shrink-0 shadow ${
               isUndefended
                 ? isTop
                   ? 'bg-gradient-to-r from-[#F0FDFA] to-[#EEF2FF] border-b-2 border-dashed border-[#0F766E]'
@@ -12961,7 +12964,7 @@ export default function App() {
           data-defense-side={side}
           data-defender-side={defenseAssist.defenderSide}
           data-defense-column={side}
-          className={`w-full max-w-full max-h-[30dvh] overflow-y-auto overflow-x-hidden px-2.5 py-1.5 text-[#1D140D] z-20 shrink-0 shadow ${
+          className={`w-full max-w-full overflow-x-hidden px-2.5 py-1.5 text-[#1D140D] z-20 shrink-0 shadow ${
             isTop
               ? 'bg-[#FDF6EC] border-b-2 border-[#EA580C]'
               : 'bg-[#FFF7ED] border-t-2 border-[#EA580C]'
@@ -14384,6 +14387,347 @@ export default function App() {
               })}
             </div>
           </div>
+        </div>
+      </div>
+    );
+  };
+
+  // スマホ縦画面でアシストが発生／解消したときに下部タブを自動切替（盤面サイズは1pxも変わらない）
+  const hasPortraitAssist =
+    topAssistResolved.activeTab !== null ||
+    bottomAssistResolved.activeTab !== null;
+  useEffect(() => {
+    if (!isPortraitViewport) {
+      prevHasPortraitAssistRef.current = hasPortraitAssist;
+      return;
+    }
+    if (hasPortraitAssist && !prevHasPortraitAssistRef.current) {
+      setPortraitDockTab('assist');
+    } else if (!hasPortraitAssist && prevHasPortraitAssistRef.current) {
+      setPortraitDockTab((prev) => (prev === 'assist' ? 'reason' : prev));
+    }
+    prevHasPortraitAssistRef.current = hasPortraitAssist;
+  }, [hasPortraitAssist, isPortraitViewport]);
+
+  const PORTRAIT_HAND_ORDER: HandPieceType[] = [
+    'R',
+    'B',
+    'G',
+    'S',
+    'N',
+    'L',
+    'P',
+  ];
+
+  // スマホ縦画面専用：横1列の持ち駒チップバー（盤面の外に配置し、タップでそのまま打てる）
+  const renderPortraitHandRow = (position: 'top' | 'bottom') => {
+    const isTop = position === 'top';
+    const side: Side = isTop ? topSide : bottomSide;
+    const sideMark = side === 'SENTE' ? '▲先手' : '△後手';
+    const hand = displayHands[side];
+    const isActiveTurn = isTop ? topIsActiveTurn : bottomIsActiveTurn;
+    const isThinking = isTop ? topThinking : bottomThinking;
+    const interactive = isTop
+      ? isTopKomadaiInteractive
+      : isBottomKomadaiInteractive;
+    const defenseSet = isTop
+      ? assistDropPiecesBySide.defenseTop
+      : assistDropPiecesBySide.defenseBottom;
+    const attackSet = isTop
+      ? assistDropPiecesBySide.attackTop
+      : assistDropPiecesBySide.attackBottom;
+    const heldPieces = PORTRAIT_HAND_ORDER.filter(
+      (pt) => (hand[pt] ?? 0) > 0,
+    );
+    const inCheck = displayInCheckSide === side;
+
+    return (
+      <div
+        data-testid={`portrait-hand-row-${position}`}
+        className={`w-full h-[40px] shrink-0 px-2 bg-[#2F2319] flex items-center gap-1.5 overflow-hidden ${
+          isTop
+            ? 'border-b border-[#6E4D2D]'
+            : 'border-t border-[#6E4D2D]'
+        } ${isActiveTurn ? 'ring-1 ring-inset ring-[#E5C27D]/55' : ''}`}>
+        <span
+          className={`text-[11px] font-extrabold whitespace-nowrap shrink-0 px-1.5 py-0.5 rounded border ${
+            isActiveTurn
+              ? 'bg-[#8D5B2B] border-[#E5C27D] text-[#FFFBEB]'
+              : 'bg-[#3D2E22] border-[#6E4D2D] text-[#E5D5B5]'
+          }`}>
+          {sideMark}
+        </span>
+
+        <div className="flex-1 min-w-0 flex items-center gap-1 overflow-x-auto no-scrollbar">
+          {heldPieces.length === 0 ? (
+            <span className="text-[11px] text-[#C7B089]/75 whitespace-nowrap">
+              持ち駒なし
+            </span>
+          ) : (
+            heldPieces.map((pt) => {
+              const count = hand[pt] ?? 0;
+              const isSelected =
+                handUiMirror.selectedHandSide === side &&
+                handUiMirror.selectedHand === pt;
+              const isHint =
+                handUiMirror.hintDropSide === side &&
+                handUiMirror.hintDropPiece === pt;
+              const isPreview =
+                previewDropUi?.side === side &&
+                previewDropUi.pieceType === pt;
+              const isDefense = Boolean(defenseSet?.has(pt));
+              const isAttack = Boolean(attackSet?.has(pt));
+
+              let chipCls =
+                'bg-[#F5E6C4] border-[#8D5B2B] text-[#1D140D] hover:bg-[#FDE68A]';
+              if (isSelected) {
+                chipCls =
+                  'bg-[#BA2B20] border-[#FCA5A5] text-[#FFFBEB] shadow-sm';
+              } else if (isPreview) {
+                chipCls =
+                  'bg-[#FDE68A] border-[#D97706] text-[#1D140D] ring-1 ring-[#F59E0B]';
+              } else if (isHint) {
+                chipCls =
+                  'bg-[#D1FAE5] border-[#059669] text-[#064E3B] ring-1 ring-[#10B981]';
+              } else if (isDefense) {
+                chipCls =
+                  'bg-[#FFEDD5] border-[#EA580C] text-[#9A3412] ring-1 ring-[#FB923C]';
+              } else if (isAttack) {
+                chipCls =
+                  'bg-[#CCFBF1] border-[#0D9488] text-[#115E59] ring-1 ring-[#2DD4BF]';
+              }
+
+              return (
+                <button
+                  key={pt}
+                  type="button"
+                  disabled={!interactive}
+                  data-testid={`portrait-hand-${position}-${pt}`}
+                  onClick={() => {
+                    if (!interactive) return;
+                    if (isReviewingPly) {
+                      handleReviewSelectHandPiece(side, pt);
+                    } else if ((isTop ? topIsHuman : bottomIsHuman)) {
+                      handleSelectHandPiece(pt);
+                    }
+                  }}
+                  className={`h-[28px] px-1.5 rounded-md border text-xs font-extrabold inline-flex items-center gap-0.5 whitespace-nowrap shrink-0 transition-colors disabled:opacity-90 ${chipCls}`}>
+                  <span>{PIECE_KANJI[pt].unpromoted}</span>
+                  <span className="text-[11px] opacity-90">{count}</span>
+                </button>
+              );
+            })
+          )}
+        </div>
+
+        <span
+          className={`text-[10px] font-extrabold whitespace-nowrap shrink-0 ${
+            inCheck
+              ? 'text-[#FCA5A5]'
+              : isThinking
+                ? 'text-[#FDE68A]'
+                : 'text-[#C7B089]'
+          }`}>
+          {inCheck
+            ? '王手！'
+            : isThinking
+              ? '思考中…'
+              : ((isTop ? topStrategyPill : bottomStrategyPill)
+                  ?.castleTargetLabel ?? '')}
+        </span>
+      </div>
+    );
+  };
+
+  // スマホ縦画面専用：盤面の下の固定操作バー + 自動切替タブドック（盤面サイズを一切変えない）
+  const renderPortraitBottomDock = () => {
+    const kifuList = shogiRef.current.kifu;
+    const recentKifu = kifuList.slice().reverse().slice(0, 60);
+
+    const renderProposalCard = (
+      side: Side,
+      label: string,
+      proposal: typeof displayAdoptedProposals.SENTE,
+      directive: typeof topCommanderDirective,
+      pill: typeof topStrategyPill,
+    ) => (
+      <div
+        key={side}
+        className="rounded-lg bg-[#FFFDF7] border border-[#D4C09B] px-2.5 py-1.5 space-y-0.5">
+        <div className="flex items-center justify-between gap-1.5">
+          <span className="text-[11px] font-extrabold text-[#5C3A1E] truncate">
+            {side === 'SENTE' ? '▲' : '△'} {label}
+          </span>
+          {pill && (
+            <span className="px-1.5 py-0.5 rounded bg-[#EFE5CE] border border-[#C7B089] text-[10px] font-bold text-[#3A2C21] whitespace-nowrap shrink-0">
+              {pill.thinkingModeLabel ?? pill.attackLabel}
+            </span>
+          )}
+        </div>
+        {proposal ? (
+          <>
+            <div className="text-xs font-bold text-[#1D140D] leading-snug">
+              {proposal.reasonJa}
+            </div>
+            {proposal.altCandidateNoteJa && (
+              <div className="text-[11px] text-[#5C4430] leading-snug">
+                {proposal.altCandidateNoteJa}
+              </div>
+            )}
+          </>
+        ) : directive ? (
+          <div className="text-[11px] text-[#4A3828] leading-snug">
+            {directive.summaryLabel}
+          </div>
+        ) : (
+          <div className="text-[11px] text-[#6B5440]">まだ指し手メモはありません</div>
+        )}
+      </div>
+    );
+
+    const tabCls = (id: 'reason' | 'assist' | 'kifu') => {
+      const isActive = portraitDockTab === id;
+      const isAssistAlert = id === 'assist' && hasPortraitAssist && !isActive;
+      return `h-[28px] px-1.5 rounded-md border text-xs font-extrabold whitespace-nowrap inline-flex items-center justify-center gap-1 transition-colors ${
+        isActive
+          ? 'bg-[#8D5B2B] border-[#6E441D] text-[#FFFBEB]'
+          : isAssistAlert
+            ? 'bg-[#EA580C] border-[#FDBA74] text-[#FFFBEB] animate-pulse'
+            : 'bg-[#EFE5CE] border-[#C7B089] text-[#3A2C21]'
+      }`;
+    };
+
+    return (
+      <div
+        data-testid="portrait-bottom-dock"
+        className="flex-1 min-h-[140px] w-full max-w-full flex flex-col overflow-hidden bg-[#F7F1E3] text-[#1D140D] border-t border-[#6E4D2D]">
+        {/* 途中局面プレビュー中のみ「対局に戻る」ボタンを表示（通常操作は上部ヘッダーに集約して重複と横スクロールを解消） */}
+        {(isPlaying || isMatchEnded) && isMidGamePreview && (
+          <div className="w-full h-[36px] shrink-0 px-2 bg-[#2A1F16] border-b border-[#6E4D2D] flex items-center justify-center">
+            <button
+              type="button"
+              onClick={handleReturnToFinalPly}
+              className="h-[26px] px-3 shrink-0 rounded-lg bg-[#BA2B20] hover:bg-[#9E2219] border border-[#FCA5A5] text-[#FFFBEB] text-xs font-extrabold whitespace-nowrap">
+              対局に戻る
+            </button>
+          </div>
+        )}
+
+        {/* 3タブ切替ヘッダー */}
+        <div className="shrink-0 px-2 pt-1.5 pb-1 grid grid-cols-3 gap-1.5 border-b border-[#D4C09B] bg-[#F3EAD3]">
+          <button
+            type="button"
+            data-testid="portrait-tab-reason"
+            onClick={() => {
+              gameAudio.playCrispClick();
+              setPortraitDockTab('reason');
+            }}
+            className={tabCls('reason')}>
+            <span>思考・理由</span>
+          </button>
+          <button
+            type="button"
+            data-testid="portrait-tab-assist"
+            onClick={() => {
+              gameAudio.playCrispClick();
+              setPortraitDockTab('assist');
+            }}
+            className={tabCls('assist')}>
+            <span>{hasPortraitAssist ? 'アシスト●' : 'アシスト'}</span>
+          </button>
+          <button
+            type="button"
+            data-testid="portrait-tab-kifu"
+            onClick={() => {
+              gameAudio.playCrispClick();
+              setPortraitDockTab('kifu');
+            }}
+            className={tabCls('kifu')}>
+            <span>棋譜 ({kifuList.length})</span>
+          </button>
+        </div>
+
+        {/* タブ中身（内部スクロールのみで盤面サイズを一切変えない） */}
+        <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden p-2 space-y-1.5 overscroll-contain">
+          {portraitDockTab === 'assist' ? (
+            hasPortraitAssist ? (
+              <div className="space-y-2">
+                {renderDefenseAssistPanel('portrait', 'top')}
+                {renderDefenseAssistPanel('portrait', 'bottom')}
+              </div>
+            ) : (
+              <div className="py-4 text-center text-xs text-[#5C4430]">
+                いまは詰み・詰めろ・危機のアシストはありません。
+                <br />
+                <span className="text-[11px] opacity-80">
+                  発生時は自動でこのタブに切り替わります（盤面サイズは固定）。
+                </span>
+              </div>
+            )
+          ) : portraitDockTab === 'kifu' ? (
+            recentKifu.length === 0 ? (
+              <div className="py-4 text-center text-xs text-[#5C4430]">
+                まだ指し手がありません。
+              </div>
+            ) : (
+              <div className="space-y-1">
+                <div className="flex items-center justify-between gap-2 pb-1">
+                  <span className="text-[11px] font-bold text-[#5C4430]">
+                    タップでその局面を確認
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      gameAudio.playCrispClick();
+                      setIsKifuOpen(true);
+                    }}
+                    className="px-2 py-0.5 rounded border border-[#B59A72] bg-[#EFE5CE] text-[11px] font-bold text-[#2E2117]">
+                    全画面で見る
+                  </button>
+                </div>
+                {recentKifu.map((entry) => {
+                  const isLatest = entry.moveNumber === kifuList.length;
+                  return (
+                    <button
+                      key={entry.moveNumber}
+                      type="button"
+                      onClick={() => jumpToPlyWithPreview(entry.moveNumber)}
+                      className={`w-full px-2 py-1 rounded border text-left text-xs flex items-center justify-between gap-2 ${
+                        isLatest
+                          ? 'bg-[#FEF3C7] border-[#D97706] text-[#1D140D] font-extrabold'
+                          : 'bg-[#FFFDF7] border-[#D4C09B] text-[#2E2117] font-bold'
+                      }`}>
+                      <span className="font-mono whitespace-nowrap">
+                        {entry.moveNumber}. {entry.notation}
+                      </span>
+                      {entry.adoptedProposal?.label && (
+                        <span className="text-[10px] text-[#5C4430] truncate">
+                          {entry.adoptedProposal.label}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            )
+          ) : (
+            <div className="space-y-1.5">
+              {renderProposalCard(
+                bottomSide,
+                bottomNameplateLabel,
+                displayAdoptedProposals[bottomSide],
+                bottomCommanderDirective,
+                bottomStrategyPill,
+              )}
+              {renderProposalCard(
+                topSide,
+                topNameplateLabel,
+                displayAdoptedProposals[topSide],
+                topCommanderDirective,
+                topStrategyPill,
+              )}
+            </div>
+          )}
         </div>
       </div>
     );
@@ -16321,9 +16665,6 @@ export default function App() {
           </div>
         )}
 
-      {/* PORTRAIT TOP-SIDE DEFENSE ASSIST STRIP (Paired above board for topSide / 相手側) */}
-      {isPortraitViewport && renderDefenseAssistPanel('portrait', 'top')}
-
       {/* RESPONSIVE SYMMETRIC 3-TIER SHOGI WORKSPACE + 3 SELECTABLE LANDSCAPE LAYOUTS (B: Footer / A: Top-Bottom / D: Max-Board) */}
       {assetsReady && (
         <div
@@ -16949,34 +17290,42 @@ export default function App() {
                         )}
                       </div>
                     ) : (
-                      /* Portrait Mode: Stacked canvas with horizontal wooden Komadai & mirrored 攻／守 above/below board */
+                      /* Portrait Mode: Maximum 1:1 square Kaya board + horizontal hand chips + fixed auto-switch bottom dock */
                       <div
-                        style={
-                          fittedCanvasSize
-                            ? {
-                                width: `${fittedCanvasSize.w}px`,
-                                height: `${fittedCanvasSize.h}px`,
-                              }
-                            : {
-                                aspectRatio: `${canvasWidth} / ${canvasHeight}`,
-                              }
-                        }
-                        className="relative shrink-0 max-w-full max-h-full flex items-center justify-center">
-                        <canvas
-                          ref={canvasRef}
-                          width={canvasWidth}
-                          height={canvasHeight}
-                          onPointerDown={handleCanvasPointerDown}
-                          onPointerMove={handleCanvasPointerMove}
-                          onPointerLeave={handleCanvasPointerLeave}
-                          onContextMenu={(e) => e.preventDefault()}
-                          className={`w-full h-full block select-none ${
-                            (isPlaying && !isSpectatorMode && !isMidGamePreview) ||
-                            (isReviewingPly && showDefenseAssistPanel)
-                              ? 'cursor-pointer'
-                              : 'cursor-default'
-                          }`}
-                        />
+                        data-testid="portrait-workspace-stack"
+                        className="w-full h-full flex flex-col items-center overflow-hidden bg-[#241C15]">
+                        {renderPortraitHandRow('top')}
+                        <div className="w-full shrink-0 py-1 px-1 flex items-center justify-center bg-[#241C15]">
+                          <div
+                            data-testid="portrait-square-board-frame"
+                            style={{
+                              width:
+                                'min(calc(100vw - 8px), max(220px, calc(100dvh - 44px - 80px - 186px)))',
+                              height:
+                                'min(calc(100vw - 8px), max(220px, calc(100dvh - 44px - 80px - 186px)))',
+                            }}
+                            className="relative shrink-0 aspect-square flex items-center justify-center">
+                            <canvas
+                              ref={canvasRef}
+                              width={canvasWidth}
+                              height={canvasHeight}
+                              onPointerDown={handleCanvasPointerDown}
+                              onPointerMove={handleCanvasPointerMove}
+                              onPointerLeave={handleCanvasPointerLeave}
+                              onContextMenu={(e) => e.preventDefault()}
+                              className={`w-full h-full block select-none ${
+                                (isPlaying &&
+                                  !isSpectatorMode &&
+                                  !isMidGamePreview) ||
+                                (isReviewingPly && showDefenseAssistPanel)
+                                  ? 'cursor-pointer'
+                                  : 'cursor-default'
+                              }`}
+                            />
+                          </div>
+                        </div>
+                        {renderPortraitHandRow('bottom')}
+                        {renderPortraitBottomDock()}
                       </div>
                     )}
                   </div>
@@ -17140,9 +17489,6 @@ export default function App() {
             )}
         </div>
       )}
-
-      {/* PORTRAIT BOTTOM-SIDE DEFENSE ASSIST STRIP (Paired below board for bottomSide / 自分側) */}
-      {isPortraitViewport && renderDefenseAssistPanel('portrait', 'bottom')}
 
       {/* START MENU SCREEN */}
       {gameState.status === 'START' && !autoStartPending && assetsReady && (
