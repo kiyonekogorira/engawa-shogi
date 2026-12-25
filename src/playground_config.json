@@ -1,0 +1,80 @@
+{
+  "schema": [
+    {
+      "name": "moveAnimDurationMs",
+      "type": "number",
+      "label": "Piece Move Duration (ms)",
+      "default": 185,
+      "min": 80,
+      "max": 400,
+      "step": 15
+    },
+    {
+      "name": "aiThinkDelayMs",
+      "type": "number",
+      "label": "AI Think Delay (ms)",
+      "default": 420,
+      "min": 150,
+      "max": 1000,
+      "step": 30
+    },
+    {
+      "name": "blitzTimeLimitSec",
+      "type": "number",
+      "label": "10-Min Mode Seconds",
+      "default": 600,
+      "min": 180,
+      "max": 1200,
+      "step": 60
+    },
+    {
+      "name": "byoyomiPeriodSec",
+      "type": "number",
+      "label": "Byoyomi Countdown (s)",
+      "default": 30,
+      "min": 10,
+      "max": 60,
+      "step": 5
+    },
+    {
+      "name": "enableMoveHints",
+      "type": "boolean",
+      "label": "Enable Legal Move Highlights",
+      "default": true
+    },
+    {
+      "name": "enableUndo",
+      "type": "boolean",
+      "label": "Enable Undo (Matta)",
+      "default": true
+    },
+    {
+      "name": "defaultMusicVolume",
+      "type": "number",
+      "label": "Default Music Volume",
+      "default": 0.45,
+      "min": 0,
+      "max": 1,
+      "step": 0.05
+    },
+    {
+      "name": "defaultSfxVolume",
+      "type": "number",
+      "label": "Default SFX Volume",
+      "default": 0.7,
+      "min": 0,
+      "max": 1,
+      "step": 0.05
+    }
+  ],
+  "values": {
+    "moveAnimDurationMs": 185,
+    "aiThinkDelayMs": 420,
+    "blitzTimeLimitSec": 600,
+    "byoyomiPeriodSec": 30,
+    "enableMoveHints": true,
+    "enableUndo": true,
+    "defaultMusicVolume": 0.45,
+    "defaultSfxVolume": 0.7
+  }
+}
