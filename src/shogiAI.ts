@@ -18416,13 +18416,20 @@ function enhancedAlphaBeta(
   }
 
   if (effectiveDepth <= 0) {
+    // 難易度ごとに静止探索の深さも階段化（初級:1 / 中級:3 / 上級:4）
+    const qDepthForDiff =
+      ctx.difficulty === 'beginner'
+        ? 1
+        : ctx.difficulty === 'intermediate'
+          ? 3
+          : 4;
     return quiescenceSearch(
       board,
       hands,
       alpha,
       beta,
       currentSide,
-      4,
+      qDepthForDiff,
       ply,
       ctx,
       lastToRow,
@@ -19071,29 +19078,29 @@ function getSearchSchedule(
     if (difficulty === 'master') {
       maxDepth = useEnhancedSearch ? 8 : 5;
       minGuaranteedDepth = useEnhancedSearch ? 3 : 2;
-      budgetMs = 620;
+      budgetMs = 680;
     } else if (difficulty === 'intermediate') {
-      maxDepth = useEnhancedSearch ? 6 : 3;
+      maxDepth = useEnhancedSearch ? 5 : 3;
       minGuaranteedDepth = useEnhancedSearch ? 2 : 2;
-      budgetMs = 320;
+      budgetMs = 260;
     } else {
-      maxDepth = useEnhancedSearch ? 3 : 2;
+      maxDepth = useEnhancedSearch ? 2 : 2;
       minGuaranteedDepth = 1;
-      budgetMs = 110;
+      budgetMs = 80;
     }
   } else {
     if (difficulty === 'master') {
       maxDepth = useEnhancedSearch ? 7 : 4;
       minGuaranteedDepth = useEnhancedSearch ? 3 : 2;
-      budgetMs = 340;
+      budgetMs = 420;
     } else if (difficulty === 'intermediate') {
-      maxDepth = useEnhancedSearch ? 6 : 3;
+      maxDepth = useEnhancedSearch ? 4 : 3;
       minGuaranteedDepth = useEnhancedSearch ? 2 : 2;
-      budgetMs = 180;
+      budgetMs = 160;
     } else {
-      maxDepth = useEnhancedSearch ? 3 : 2;
+      maxDepth = useEnhancedSearch ? 2 : 2;
       minGuaranteedDepth = 1;
-      budgetMs = 70;
+      budgetMs = 55;
     }
   }
 
@@ -28294,7 +28301,6 @@ export async function chooseAIMoveAsync(
             );
           } else if (
             i === 0 ||
-            difficulty === 'beginner' ||
             Boolean(ctx.exemptRootMoveKeys?.has(moveKey))
           ) {
             score = -enhancedAlphaBeta(
@@ -28394,7 +28400,7 @@ export async function chooseAIMoveAsync(
           }
 
           iterScored.push({move, score, pendingCheckBonus});
-          if (depth >= 2 && score > alpha && difficulty !== 'beginner') {
+          if (depth >= 2 && score > alpha) {
             alpha = score;
           }
 
@@ -29241,7 +29247,6 @@ export function chooseAIMove(
             );
           } else if (
             i === 0 ||
-            difficulty === 'beginner' ||
             Boolean(ctx.exemptRootMoveKeys?.has(moveKey))
           ) {
             val = -enhancedAlphaBeta(
@@ -29334,7 +29339,7 @@ export function chooseAIMove(
             }
           }
           iterScored.push({move, score: val, pendingCheckBonus});
-          if (depth >= 2 && val > alpha && difficulty !== 'beginner') alpha = val;
+          if (depth >= 2 && val > alpha) alpha = val;
         }
         // Strictly discard incomplete depth-D iterations!
         if (!ctx.aborted && iterScored.length === ordered.length) {
