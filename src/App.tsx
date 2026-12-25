@@ -8268,6 +8268,33 @@ export default function App() {
     }
   }, [syncHandUiMirror]);
 
+  const manualHoldTimeoutRef = useRef<number | null>(null);
+  const manualHoldIntervalRef = useRef<number | null>(null);
+
+  const stopManualHoldRepeat = useCallback(() => {
+    if (manualHoldTimeoutRef.current !== null) {
+      window.clearTimeout(manualHoldTimeoutRef.current);
+      manualHoldTimeoutRef.current = null;
+    }
+    if (manualHoldIntervalRef.current !== null) {
+      window.clearInterval(manualHoldIntervalRef.current);
+      manualHoldIntervalRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    const onStopHold = () => stopManualHoldRepeat();
+    window.addEventListener('pointerup', onStopHold, true);
+    window.addEventListener('pointercancel', onStopHold, true);
+    window.addEventListener('blur', onStopHold);
+    return () => {
+      window.removeEventListener('pointerup', onStopHold, true);
+      window.removeEventListener('pointercancel', onStopHold, true);
+      window.removeEventListener('blur', onStopHold);
+      stopManualHoldRepeat();
+    };
+  }, [stopManualHoldRepeat]);
+
   const handleSpectatorStep = useCallback(() => {
     if (
       matchModeRef.current !== 'ai_vs_ai' ||
@@ -8293,9 +8320,11 @@ export default function App() {
     if (matchModeRef.current === 'ai_vs_ai') {
       if (speed === 'manual') {
         // 手動送りへ切替：自動進行タイマーを止めて現在の盤面・解説をじっくり読めるようにする
+        stopManualHoldRepeat();
         aiThinkingRef.current = false;
         aiTimerRef.current = 0;
       } else if (!spectatorPausedRef.current) {
+        stopManualHoldRepeat();
         const targetSec = SPECTATOR_SPEED_CONFIG[speed].delayMs / 1000;
         if (
           prevSpeed === 'manual' &&
@@ -10431,6 +10460,30 @@ export default function App() {
     };
   }, []);
 
+  const startManualHoldAdvance = useCallback(() => {
+    stopManualHoldRepeat();
+    handleSpectatorStep();
+    // 450ms 長押し後、離すまで 350ms 間隔で連続送り（条件外になったら自動停止）
+    manualHoldTimeoutRef.current = window.setTimeout(() => {
+      manualHoldTimeoutRef.current = null;
+      manualHoldIntervalRef.current = window.setInterval(() => {
+        if (
+          matchModeRef.current !== 'ai_vs_ai' ||
+          spectatorSpeedRef.current !== 'manual' ||
+          gameStateRef.current.status !== 'PLAYING' ||
+          reviewPlyIndexRef.current !== null ||
+          isOverlayBlockingRef() ||
+          isResultModalOpenRef.current ||
+          shogiRef.current.resolution.type !== 'ONGOING'
+        ) {
+          stopManualHoldRepeat();
+          return;
+        }
+        handleSpectatorStep();
+      }, 350);
+    }, 450);
+  }, [handleSpectatorStep, stopManualHoldRepeat]);
+
   const handleBoardStageBackdropPointerDown = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
       if (
@@ -10454,9 +10507,9 @@ export default function App() {
       ) {
         return;
       }
-      handleSpectatorStep();
+      startManualHoldAdvance();
     },
-    [handleSpectatorStep],
+    [startManualHoldAdvance],
   );
 
   const handleCanvasPointerDown = useCallback(
@@ -10577,7 +10630,7 @@ export default function App() {
       }
 
       if (matchModeRef.current === 'ai_vs_ai') {
-        // 手動送りモード時は盤面クリック／タップで次の1手へ進める
+        // 手動送りモード時は盤面クリック／タップで1手進み、長押しで連続進行する
         if (
           e.button !== 2 &&
           spectatorSpeedRef.current === 'manual' &&
@@ -10586,7 +10639,7 @@ export default function App() {
           !isOverlayBlockingRef() &&
           !isResultModalOpenRef.current
         ) {
-          handleSpectatorStep();
+          startManualHoldAdvance();
         }
         return;
       }
