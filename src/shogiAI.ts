@@ -172,6 +172,9 @@ const MAX_STYLE_PAWN_LAG = 95;
 /** フェーズ3 (R3-2): piece_autonomy 専用の互角帯ゲート（上限 50cp 未満）。
  * 探索スコアが最善からこの幅を超える手は、格言や好みの正の加点では絶対に選ばない。 */
 const PIECE_AUTONOMY_EQUAL_BAND = 40;
+/** フェーズ6 (R6-1): 初級（beginner）用の緩やかな互角帯。
+ * 学びUI（定跡名・知恵帳・見送り理由）は残しつつ、中級との強さの階段を明確にする。 */
+const PIECE_AUTONOMY_BEGINNER_EQUAL_BAND = 65;
 
 const POSITIONAL_PERSONALITY_CLAMP = 380;
 const KING_ENDGAME_MAX_CLAMP = 600;
@@ -14586,22 +14589,14 @@ function evaluatePosition(
   }
 
   // Smooth continuous Tapered Game-Phase factor `phase` in [0.0, 1.0]:
-  // Audit Fix ④: `king_commander` uses 100% board-reality phase (`estimateBoardRealityPhase`);
-  // `holistic` keeps existing `computeGamePhase` 100% intact.
-  const endgameFactor =
-    isCommanderThinkingMode(engineOpts.thinkingMode)
-      ? estimateBoardRealityPhase(board, hands, {
-          senteNearGoteKing,
-          goteNearSenteKing,
-          promotedPieceCount,
-          senteKing,
-          goteKing,
-        })
-      : computeGamePhase(board, hands, moveCount, {
-          senteNearGoteKing,
-          goteNearSenteKing,
-          promotedPieceCount,
-        });
+  // フェーズ6 (R6-5): 全3方式で盤面実態フェーズ判定 estimateBoardRealityPhase() に統一
+  const endgameFactor = estimateBoardRealityPhase(board, hands, {
+    senteNearGoteKing,
+    goteNearSenteKing,
+    promotedPieceCount,
+    senteKing,
+    goteKing,
+  });
   // Opening development & corner-placement taper (1.0 in opening -> 0.55 in endgame)
   const devPhaseScale = 1.0 - 0.45 * endgameFactor;
 
@@ -22385,6 +22380,7 @@ function applyKingCommanderRootAutonomy(
   directive: KingCommanderDirective,
   options?: ChooseAIMoveOptions,
   proposalPlan?: PieceProposalPlan | null,
+  equalBandOverride?: number,
 ): RootScoredMove[] {
   if (scored.length === 0) return scored;
 
@@ -22811,7 +22807,7 @@ function applyKingCommanderRootAutonomy(
     // フェーズ3 (R3-2): piece_autonomy は互角帯（PIECE_AUTONOMY_EQUAL_BAND = 40cp）内のみ正の格言・好みを適用。
     // king_commander はクラシック保護版として従来の NEAR_EQUAL_STYLE_GATE (120cp) を維持する。
     const equalGateCp = isPieceAutonomyMode
-      ? PIECE_AUTONOMY_EQUAL_BAND
+      ? (equalBandOverride ?? PIECE_AUTONOMY_EQUAL_BAND)
       : NEAR_EQUAL_STYLE_GATE;
     const withinNearEqualGate =
       bestNonMateSearchScore <= -MATE_SCORE_GUARD ||
@@ -23010,10 +23006,7 @@ function applyRootBlunderSafetyGate(
     difficulty === 'beginner' ? Infinity : MINOR_KL_HANG_THRESHOLD;
   const knightLanceThreshold = MINOR_KL_HANG_THRESHOLD;
   const includeGoldSilver = difficulty !== 'beginner';
-  const phase =
-    isCommanderThinkingMode(engineOpts.thinkingMode)
-      ? estimateBoardRealityPhase(state.board, state.hands)
-      : computeGamePhase(state.board, state.hands, state.moveCount);
+  const phase = estimateBoardRealityPhase(state.board, state.hands);
   // Separate fast SEE verification (ALWAYS runs on top moves, rescue moves & `scored[0]`!)
   // from the expensive `findTsumero` sacrifice-exemption budget so `scored[0]` NEVER slips
   // through uninspected when `findTsumero` consumes the time budget!
@@ -25229,10 +25222,7 @@ function applyAntiStallingAndFreeCaptureGuard(
       ownKingSolidCastleNoCrisis = gsCnt >= 3;
     }
   }
-  const rootPhase =
-    isCommanderThinkingMode(engineOpts.thinkingMode)
-      ? estimateBoardRealityPhase(state.board, state.hands)
-      : computeGamePhase(state.board, state.hands, state.moveCount);
+  const rootPhase = estimateBoardRealityPhase(state.board, state.hands);
 
   // Precompute cornered-King state (enemy King on back 2 ranks with <= 2 safe escapes, e.g. １一玉)
   const oppKingRelRow = oppKing
@@ -25885,10 +25875,7 @@ function applyRootAntiBlunderAndVariety(
   const ownKing = findKing(state.board, side);
   const oppKing = findKing(state.board, opp);
   const biasW = TACTICAL_BIAS_WEIGHTS[tacticalBias];
-  const phase =
-    isCommanderThinkingMode(thinkingMode)
-      ? estimateBoardRealityPhase(state.board, state.hands)
-      : computeGamePhase(state.board, state.hands, state.moveCount);
+  const phase = estimateBoardRealityPhase(state.board, state.hands);
   const inCheckNow = isInCheck(state.board, side);
 
   // Measure whether a coordinated King-zone attack is already underway (for anti-detour restraint)
@@ -27077,7 +27064,13 @@ function runPreSearchTactics(
   }
 
   // 2. Expanded Shogi Opening Book with Enhanced Tactical Auto-Exit (`定跡の戦術的自動解除`)
-  const bookMaxPly = engineOpts.defenseTactic === 'auto' ? 16 : 22;
+  // フェーズ6 (R6-1): 初級（beginner）は学びUIを残しつつ最大10手へ短縮し、中級との強さの階段を作る
+  const bookMaxPly =
+    difficulty === 'beginner'
+      ? 10
+      : engineOpts.defenseTactic === 'auto'
+        ? 16
+        : 22;
   if (engineOpts.useOpeningBook && state.moveCount < bookMaxPly) {
     const hasKnownThreat = Boolean(
       (resolvedAnalysis?.tsumero?.isTsumero &&
@@ -28637,13 +28630,18 @@ export async function chooseAIMoveAsync(
         commanderDirective,
         {...options, engineOptions: engineOpts},
         pieceProposalPlan,
+        difficulty === 'beginner'
+          ? PIECE_AUTONOMY_BEGINNER_EQUAL_BAND
+          : PIECE_AUTONOMY_EQUAL_BAND,
       );
     }
     enforceStyleAutonomyPawnCap(
       bestCompletedScored,
       bestNonMateSearchScoreAsync,
       engineOpts.thinkingMode === 'piece_autonomy'
-        ? PIECE_AUTONOMY_EQUAL_BAND
+        ? difficulty === 'beginner'
+          ? PIECE_AUTONOMY_BEGINNER_EQUAL_BAND
+          : PIECE_AUTONOMY_EQUAL_BAND
         : MAX_STYLE_PAWN_LAG,
     );
     for (let i = 0; i < bestCompletedScored.length; i++) {
@@ -29517,13 +29515,18 @@ export function chooseAIMove(
         commanderDirective,
         {...options, engineOptions: engineOpts},
         pieceProposalPlan,
+        difficulty === 'beginner'
+          ? PIECE_AUTONOMY_BEGINNER_EQUAL_BAND
+          : PIECE_AUTONOMY_EQUAL_BAND,
       );
     }
     enforceStyleAutonomyPawnCap(
       scored,
       bestNonMateSearchScoreSync,
       engineOpts.thinkingMode === 'piece_autonomy'
-        ? PIECE_AUTONOMY_EQUAL_BAND
+        ? difficulty === 'beginner'
+          ? PIECE_AUTONOMY_BEGINNER_EQUAL_BAND
+          : PIECE_AUTONOMY_EQUAL_BAND
         : MAX_STYLE_PAWN_LAG,
     );
     for (let i = 0; i < scored.length; i++) {

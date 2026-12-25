@@ -17223,6 +17223,21 @@ export default function App() {
                   {/* Player vs AI: Unified Hierarchical AI Card (難易度 → ①思考方式 → ②戦術・個性) */}
                   {renderAIConfigCard('title', 'vs_ai')}
 
+                  {/* フェーズ6 (R6-3): 思考方式 × 難易度の楽しみ方1行ガイド */}
+                  <p
+                    data-testid="title-combo-guide-vs-ai"
+                    className="px-2.5 py-1.5 rounded-lg border border-[#C7B089]/80 bg-[#FBF6EB]/90 text-[11.5px] font-bold text-[#5C3A1E] leading-snug">
+                    {aiSettings.thinkingMode === 'piece_autonomy'
+                      ? difficulty === 'beginner'
+                        ? 'おすすめ：定跡・知恵帳・見送り理由を読みながら楽しく学べる入門対局です。'
+                        : difficulty === 'intermediate'
+                          ? 'おすすめ：格言と囲いの個性が活きる、バランスの良い実戦対局です。'
+                          : 'おすすめ：5手詰と深い読みの上で、格言・作戦・見送り理由まで味わえます。'
+                      : aiSettings.thinkingMode === 'king_commander'
+                        ? 'おすすめ：奇をてらわない堅実な7分類連携と基礎の受け・駒組みを練習できます。'
+                        : 'おすすめ：均等評価の基準エンジンを相手に、純粋な力比べが楽しめます。'}
+                  </p>
+
                   {/* Turn Choice & Time Control */}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     <div className="flex flex-col gap-1">
@@ -17291,6 +17306,18 @@ export default function App() {
                     {renderAIConfigCard('title', 'sente')}
                     {renderAIConfigCard('title', 'gote')}
                   </div>
+
+                  {/* フェーズ6 (R6-3): AI観戦の組み合わせ1行ガイド */}
+                  <p
+                    data-testid="title-combo-guide-spectator"
+                    className="px-2.5 py-1.5 rounded-lg border border-[#C7B089]/80 bg-[#FBF6EB]/90 text-[11.5px] font-bold text-[#5C3A1E] leading-snug">
+                    {aiSettings.spectatorSenteThinkingMode !==
+                    aiSettings.spectatorGoteThinkingMode
+                      ? '楽しみ方：異なる思考方式の対決です。「手動」モードで1手ごとの判断の違いを見比べると学びが深まります。'
+                      : aiSettings.spectatorSenteThinkingMode === 'piece_autonomy'
+                        ? '楽しみ方：戦法・囲いを変えて「手動」送りすると、定跡名・知恵帳・見送り理由の差をじっくり観戦できます。'
+                        : '楽しみ方：同方式・別戦法で、盤面全体の筋や囲い方の違いを観戦できます。'}
+                  </p>
 
                   {/* Spectator Speed & Time Control (AI vs AI) */}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">

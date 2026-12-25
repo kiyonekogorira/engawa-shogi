@@ -608,7 +608,7 @@ export const AI_TACTICAL_FOCUS_INFO: Record<
   },
 };
 
-export const DEFAULT_AI_THINKING_MODE: AIThinkingMode = 'king_commander';
+export const DEFAULT_AI_THINKING_MODE: AIThinkingMode = 'piece_autonomy';
 
 export const CONCRETE_THINKING_MODES: readonly AIThinkingMode[] = [
   'king_commander',
@@ -636,7 +636,7 @@ export const AI_THINKING_MODE_INFO: Record<
     label: '玉司令・駒連携',
     shortLabel: '玉司令・駒連携',
     badgeLabel: '玉司令',
-    caption: '従来の7分類連携と玉の戦術採択（既定）',
+    caption: '従来の7分類連携と玉の戦術採択（クラシック版）',
     description:
       '自玉が大方針と狙う筋を立案し、従来の7分類連携と玉の戦術採択で飛角・銀桂歩が連携する司令塔エンジン。',
   },
@@ -644,7 +644,7 @@ export const AI_THINKING_MODE_INFO: Record<
     label: '駒の自立',
     shortLabel: '駒の自立',
     badgeLabel: '自立',
-    caption: '駒ごとの格言辞書・リスク予測・囲い許容幅・「駒の知恵帳」連動',
+    caption: '格言辞書・リスク予測・囲い許容幅・知恵帳連動（既定）',
     description:
       '各駒の格言辞書（34項目）・事前リスク予測・囲い別の許容幅・「駒の知恵帳」カスタム設定まで連動する自立思考エンジン。',
   },
