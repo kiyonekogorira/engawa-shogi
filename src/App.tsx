@@ -10431,6 +10431,34 @@ export default function App() {
     };
   }, []);
 
+  const handleBoardStageBackdropPointerDown = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      if (
+        e.button === 2 ||
+        matchModeRef.current !== 'ai_vs_ai' ||
+        spectatorSpeedRef.current !== 'manual' ||
+        gameStateRef.current.status !== 'PLAYING' ||
+        reviewPlyIndexRef.current !== null ||
+        isOverlayBlockingRef() ||
+        isResultModalOpenRef.current
+      ) {
+        return;
+      }
+      const target = e.target as HTMLElement | null;
+      // キャンバス上は handleCanvasPointerDown 側で処理するため二重発火を防ぎ、
+      // ボタン・リンク・ダイアログ等の操作要素クリック時は誤発火させない
+      if (
+        target?.closest(
+          'canvas, button, a, input, select, textarea, [role="button"], [role="menu"], [role="dialog"], [data-no-manual-step]',
+        )
+      ) {
+        return;
+      }
+      handleSpectatorStep();
+    },
+    [handleSpectatorStep],
+  );
+
   const handleCanvasPointerDown = useCallback(
     (e: React.PointerEvent<HTMLCanvasElement>) => {
       const revIdx = reviewPlyIndexRef.current;
@@ -16299,12 +16327,20 @@ export default function App() {
               <div className="flex-1 min-w-0 min-h-0 flex p-1 [@media(max-height:450px)]:p-0.5 overflow-hidden bg-[#241C15]">
                 <div
                   data-testid="board-stage-backdrop"
+                  onPointerDown={handleBoardStageBackdropPointerDown}
                   style={{
                     backgroundColor: THEME.tatamiFallback,
                     backgroundImage:
                       "url('assets/images/bg_engawa_tatami.png'), radial-gradient(circle at 50% 45%, #B5B899 0%, #9BA083 58%, #797E65 100%)",
                   }}
-                  className="relative flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden rounded-xl border border-[#8D5B2B]/85 bg-cover bg-center shadow-[inset_0_1px_0_rgba(255,244,214,0.28),inset_0_0_28px_rgba(30,20,12,0.28),0_8px_22px_rgba(0,0,0,0.45)]">
+                  className={`relative flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden rounded-xl border border-[#8D5B2B]/85 bg-cover bg-center shadow-[inset_0_1px_0_rgba(255,244,214,0.28),inset_0_0_28px_rgba(30,20,12,0.28),0_8px_22px_rgba(0,0,0,0.45)] ${
+                    matchMode === 'ai_vs_ai' &&
+                    spectatorSpeed === 'manual' &&
+                    !isMidGamePreview &&
+                    !isMatchEnded
+                      ? 'cursor-pointer'
+                      : ''
+                  }`}>
                   {/* Warm watercolor radial vignette keeping high visual focus on Kaya board & Komadai */}
                   <div
                     aria-hidden="true"
