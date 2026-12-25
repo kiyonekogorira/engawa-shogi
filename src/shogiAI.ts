@@ -22960,6 +22960,110 @@ function enforceStyleAutonomyPawnCap(
 }
 
 /**
+ * 同期版（chooseAIMove）・非同期版（chooseAIMoveAsync）で完全共通の
+ * ルート後処理パイプライン：
+ *   1. rawSearchScore / bestNonMateSearchScore の記録
+ *   2. styleDelta (±45) の付与（TTの外側）
+ *   3. king_commander / piece_autonomy 調停 (±55、互角帯ゲート 40cp / 初級65cp)
+ *   4. enforceStyleAutonomyPawnCap (合算上限 ±95)
+ *   5. pendingCheckBonus の上限付き適用
+ *
+ * 今後の思考方式追加・調整を1箇所に集約し、同期／非同期の二重修正バグを防ぐ。
+ */
+function applyRootStyleAndAutonomyPipeline(
+  state: ShogiState,
+  scoredInput: RootScoredMove[],
+  bestNonMateSearchScore: number,
+  difficulty: Difficulty,
+  engineOpts: AIEngineOptions,
+  situational: SituationalContext,
+  isCommander: boolean,
+  commanderDirective: KingCommanderDirective | null,
+  pieceProposalPlan: PieceProposalPlan | null,
+  options?: ChooseAIMoveOptions,
+): RootScoredMove[] {
+  const side = state.turn;
+  const opp = oppositeSide(side);
+  let scored = scoredInput;
+
+  // Pure, clamped style & positional tie-breakers ([-45, +45], strictly OUTSIDE persistent TT!)
+  if (
+    engineOpts.useEndgameSpecialty &&
+    (engineOpts.style !== 'balanced' ||
+      engineOpts.defenseTactic !== 'auto' ||
+      engineOpts.tacticalBias !== 'balanced' ||
+      isCommander ||
+      situational.gear !== 'neutral')
+  ) {
+    const styleLimit = Math.min(scored.length, 20);
+    for (let i = 0; i < styleLimit; i++) {
+      const entry = scored[i];
+      if (Math.abs(entry.score) > MATE_SCORE_GUARD || entry.isSeeBlunder) {
+        continue;
+      }
+      if (
+        bestNonMateSearchScore > -MATE_SCORE_GUARD &&
+        bestNonMateSearchScore - (entry.rawSearchScore ?? entry.score) >
+          NEAR_EQUAL_STYLE_GATE
+      ) {
+        continue;
+      }
+      const {board: sb, hands: sh} = applyMoveRaw(
+        state.board,
+        state.hands,
+        entry.move,
+        side,
+      );
+      const styleDelta = computePureStyleDelta(
+        sb,
+        sh,
+        side,
+        opp,
+        difficulty,
+        engineOpts,
+        situational,
+        state.moveCount + 1,
+        commanderDirective,
+      );
+      entry.stylePrefDelta = styleDelta;
+      entry.score = (entry.rawSearchScore ?? entry.score) + styleDelta;
+    }
+    scored.sort((a, b) => b.score - a.score);
+  }
+
+  const autonomyEqualBand =
+    difficulty === 'beginner'
+      ? PIECE_AUTONOMY_BEGINNER_EQUAL_BAND
+      : PIECE_AUTONOMY_EQUAL_BAND;
+
+  // `king_commander` / `piece_autonomy` root autonomy tie-breaker ([-55, +55], combined [-95, +95]) — strictly BEFORE safety & free-capture guards!
+  if (isCommander && commanderDirective) {
+    scored = applyKingCommanderRootAutonomy(
+      state,
+      scored,
+      commanderDirective,
+      {...options, engineOptions: engineOpts},
+      pieceProposalPlan,
+      autonomyEqualBand,
+    );
+  }
+  enforceStyleAutonomyPawnCap(
+    scored,
+    bestNonMateSearchScore,
+    engineOpts.thinkingMode === 'piece_autonomy'
+      ? autonomyEqualBand
+      : MAX_STYLE_PAWN_LAG,
+  );
+  for (let i = 0; i < scored.length; i++) {
+    const e = scored[i];
+    if (e.pendingCheckBonus && e.pendingCheckBonus > 0) {
+      applySoftPrefWithCombinedCap(e, e.pendingCheckBonus);
+    }
+  }
+  return scored;
+}
+
+/**
  * Principle 2 — Layer C + Fix 1 & Fix 2 Root Final 1-Ply Blunder & Abandonment Safety Gate:
  *  - Evaluates `afterThreat` in ABSOLUTE terms (NOT `after - before`!) so abandoning an
  *    ALREADY-threatened piece (`46. △７五歩` leaving `４六金`, `67. ▲５六歩` leaving `９五角`)
@@ -28583,79 +28687,19 @@ export async function chooseAIMoveAsync(
       }
     }
 
-    // 2. Pure, clamped style & positional tie-breakers ([-45, +45], strictly OUTSIDE persistent TT!)
-    if (
-      engineOpts.useEndgameSpecialty &&
-      (engineOpts.style !== 'balanced' ||
-        engineOpts.defenseTactic !== 'auto' ||
-        engineOpts.tacticalBias !== 'balanced' ||
-        isCommanderAsync ||
-        situational.gear !== 'neutral')
-    ) {
-      const styleLimit = Math.min(bestCompletedScored.length, 20);
-      for (let i = 0; i < styleLimit; i++) {
-        const entry = bestCompletedScored[i];
-        if (Math.abs(entry.score) > MATE_SCORE_GUARD || entry.isSeeBlunder) {
-          continue;
-        }
-        if (
-          bestNonMateSearchScoreAsync > -MATE_SCORE_GUARD &&
-          bestNonMateSearchScoreAsync - (entry.rawSearchScore ?? entry.score) >
-            NEAR_EQUAL_STYLE_GATE
-        ) {
-          continue;
-        }
-        const {board: sb, hands: sh} = applyMoveRaw(
-          state.board,
-          state.hands,
-          entry.move,
-          side,
-        );
-        const styleDelta = computePureStyleDelta(
-          sb,
-          sh,
-          side,
-          opp,
-          difficulty,
-          engineOpts,
-          situational,
-          state.moveCount + 1,
-          commanderDirective,
-        );
-        entry.stylePrefDelta = styleDelta;
-        entry.score = (entry.rawSearchScore ?? entry.score) + styleDelta;
-      }
-      bestCompletedScored.sort((a, b) => b.score - a.score);
-    }
-
-    // `king_commander` / `piece_autonomy` root autonomy tie-breaker ([-55, +55], combined [-95, +95]) — strictly BEFORE safety & free-capture guards!
-    if (isCommanderAsync && commanderDirective) {
-      bestCompletedScored = applyKingCommanderRootAutonomy(
-        state,
-        bestCompletedScored,
-        commanderDirective,
-        {...options, engineOptions: engineOpts},
-        pieceProposalPlan,
-        difficulty === 'beginner'
-          ? PIECE_AUTONOMY_BEGINNER_EQUAL_BAND
-          : PIECE_AUTONOMY_EQUAL_BAND,
-      );
-    }
-    enforceStyleAutonomyPawnCap(
+    // 2. 同期／非同期共通のルート後処理パイプライン（styleDelta → autonomy → pawnCap → pendingCheckBonus）
+    bestCompletedScored = applyRootStyleAndAutonomyPipeline(
+      state,
       bestCompletedScored,
       bestNonMateSearchScoreAsync,
-      engineOpts.thinkingMode === 'piece_autonomy'
-        ? difficulty === 'beginner'
-          ? PIECE_AUTONOMY_BEGINNER_EQUAL_BAND
-          : PIECE_AUTONOMY_EQUAL_BAND
-        : MAX_STYLE_PAWN_LAG,
+      difficulty,
+      engineOpts,
+      situational,
+      isCommanderAsync,
+      commanderDirective,
+      pieceProposalPlan,
+      options,
     );
-    for (let i = 0; i < bestCompletedScored.length; i++) {
-      const e = bestCompletedScored[i];
-      if (e.pendingCheckBonus && e.pendingCheckBonus > 0) {
-        applySoftPrefWithCombinedCap(e, e.pendingCheckBonus);
-      }
-    }
 
     // Search-confirmed tactical nudges (`tsumero` +45..+75, `nitesuki` +15..+30, verified `必至` +18500)
     if (engineOpts.useEndgameSpecialty && difficulty !== 'beginner') {
@@ -29467,79 +29511,19 @@ export function chooseAIMove(
       }
     }
 
-    // 2. Pure, clamped style & positional tie-breakers ([-45, +45], strictly OUTSIDE persistent TT!)
-    if (
-      engineOpts.useEndgameSpecialty &&
-      (engineOpts.style !== 'balanced' ||
-        engineOpts.defenseTactic !== 'auto' ||
-        engineOpts.tacticalBias !== 'balanced' ||
-        isCommanderSync ||
-        situational.gear !== 'neutral')
-    ) {
-      const styleLimit = Math.min(scored.length, 20);
-      for (let i = 0; i < styleLimit; i++) {
-        const entry = scored[i];
-        if (Math.abs(entry.score) > MATE_SCORE_GUARD || entry.isSeeBlunder) {
-          continue;
-        }
-        if (
-          bestNonMateSearchScoreSync > -MATE_SCORE_GUARD &&
-          bestNonMateSearchScoreSync - (entry.rawSearchScore ?? entry.score) >
-            NEAR_EQUAL_STYLE_GATE
-        ) {
-          continue;
-        }
-        const {board: sb, hands: sh} = applyMoveRaw(
-          state.board,
-          state.hands,
-          entry.move,
-          side,
-        );
-        const styleDelta = computePureStyleDelta(
-          sb,
-          sh,
-          side,
-          opp,
-          difficulty,
-          engineOpts,
-          situational,
-          state.moveCount + 1,
-          commanderDirective,
-        );
-        entry.stylePrefDelta = styleDelta;
-        entry.score = (entry.rawSearchScore ?? entry.score) + styleDelta;
-      }
-      scored.sort((a, b) => b.score - a.score);
-    }
-
-    // `king_commander` / `piece_autonomy` root autonomy tie-breaker ([-55, +55], combined [-95, +95]) — strictly BEFORE safety & free-capture guards!
-    if (isCommanderSync && commanderDirective) {
-      scored = applyKingCommanderRootAutonomy(
-        state,
-        scored,
-        commanderDirective,
-        {...options, engineOptions: engineOpts},
-        pieceProposalPlan,
-        difficulty === 'beginner'
-          ? PIECE_AUTONOMY_BEGINNER_EQUAL_BAND
-          : PIECE_AUTONOMY_EQUAL_BAND,
-      );
-    }
-    enforceStyleAutonomyPawnCap(
+    // 2. 同期／非同期共通のルート後処理パイプライン（styleDelta → autonomy → pawnCap → pendingCheckBonus）
+    scored = applyRootStyleAndAutonomyPipeline(
+      state,
       scored,
       bestNonMateSearchScoreSync,
-      engineOpts.thinkingMode === 'piece_autonomy'
-        ? difficulty === 'beginner'
-          ? PIECE_AUTONOMY_BEGINNER_EQUAL_BAND
-          : PIECE_AUTONOMY_EQUAL_BAND
-        : MAX_STYLE_PAWN_LAG,
+      difficulty,
+      engineOpts,
+      situational,
+      isCommanderSync,
+      commanderDirective,
+      pieceProposalPlan,
+      options,
     );
-    for (let i = 0; i < scored.length; i++) {
-      const e = scored[i];
-      if (e.pendingCheckBonus && e.pendingCheckBonus > 0) {
-        applySoftPrefWithCombinedCap(e, e.pendingCheckBonus);
-      }
-    }
 
     // Search-confirmed tactical nudges (`tsumero` +45..+75, `nitesuki` +15..+30, verified `必至` +18500)
     if (engineOpts.useEndgameSpecialty && difficulty !== 'beginner') {
