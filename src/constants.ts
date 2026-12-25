@@ -349,7 +349,7 @@ export type Difficulty = 'beginner' | 'intermediate' | 'master';
 export type TurnChoice = 'sente' | 'gote' | 'furigoma';
 export type TimeControlMode = 'unlimited' | 'blitz10' | 'byoyomi5_30';
 export type MatchMode = 'vs_ai' | 'ai_vs_ai';
-export type SpectatorSpeed = 'slow' | 'normal' | 'fast';
+export type SpectatorSpeed = 'slow' | 'normal' | 'fast' | 'manual';
 export type AIStyle =
   | 'balanced'
   | 'ibisha_attack'
@@ -675,6 +675,7 @@ export const SPECTATOR_SPEED_CONFIG: Record<
   slow: {label: '遅い', shortLabel: '遅', delayMs: 1400},
   normal: {label: '標準', shortLabel: '標', delayMs: 750},
   fast: {label: '速い', shortLabel: '速', delayMs: 280},
+  manual: {label: '手動送り', shortLabel: '手', delayMs: 0},
 };
 
 export const DIFFICULTY_INFO: Record<

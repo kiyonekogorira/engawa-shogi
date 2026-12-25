@@ -7839,7 +7839,10 @@ export default function App() {
       // Schedule next AI turn cleanly
       if (nextState.resolution.type === 'ONGOING') {
         if (isSpec) {
-          if (!spectatorPausedRef.current) {
+          if (
+            !spectatorPausedRef.current &&
+            spectatorSpeedRef.current !== 'manual'
+          ) {
             aiThinkingRef.current = true;
             aiTimerRef.current =
               SPECTATOR_SPEED_CONFIG[spectatorSpeedRef.current].delayMs / 1000;
@@ -8213,11 +8216,16 @@ export default function App() {
       hintIsUndefendedThreatRef.current = false;
 
       if (shogiRef.current.resolution.type === 'ONGOING') {
-        aiThinkingRef.current = true;
-        aiTimerRef.current = Math.min(
-          0.45,
-          SPECTATOR_SPEED_CONFIG[spectatorSpeedRef.current].delayMs / 1000,
-        );
+        if (spectatorSpeedRef.current === 'manual') {
+          aiThinkingRef.current = false;
+          aiTimerRef.current = 0;
+        } else {
+          aiThinkingRef.current = true;
+          aiTimerRef.current = Math.min(
+            0.45,
+            SPECTATOR_SPEED_CONFIG[spectatorSpeedRef.current].delayMs / 1000,
+          );
+        }
       }
     }
     gameAudio.playCrispClick();
@@ -8263,7 +8271,8 @@ export default function App() {
   const handleSpectatorStep = useCallback(() => {
     if (
       matchModeRef.current !== 'ai_vs_ai' ||
-      !spectatorPausedRef.current ||
+      (!spectatorPausedRef.current &&
+        spectatorSpeedRef.current !== 'manual') ||
       gameStateRef.current.status !== 'PLAYING' ||
       reviewPlyIndexRef.current !== null ||
       isOverlayBlockingRef() ||
@@ -8278,15 +8287,29 @@ export default function App() {
   }, [executeCurrentAIMove]);
 
   const handleChangeSpectatorSpeed = useCallback((speed: SpectatorSpeed) => {
+    const prevSpeed = spectatorSpeedRef.current;
     spectatorSpeedRef.current = speed;
     setSpectatorSpeed(speed);
-    if (
-      matchModeRef.current === 'ai_vs_ai' &&
-      !spectatorPausedRef.current &&
-      aiThinkingRef.current
-    ) {
-      const targetSec = SPECTATOR_SPEED_CONFIG[speed].delayMs / 1000;
-      aiTimerRef.current = Math.min(aiTimerRef.current, targetSec);
+    if (matchModeRef.current === 'ai_vs_ai') {
+      if (speed === 'manual') {
+        // 手動送りへ切替：自動進行タイマーを止めて現在の盤面・解説をじっくり読めるようにする
+        aiThinkingRef.current = false;
+        aiTimerRef.current = 0;
+      } else if (!spectatorPausedRef.current) {
+        const targetSec = SPECTATOR_SPEED_CONFIG[speed].delayMs / 1000;
+        if (
+          prevSpeed === 'manual' &&
+          gameStateRef.current.status === 'PLAYING' &&
+          reviewPlyIndexRef.current === null &&
+          shogiRef.current.resolution.type === 'ONGOING' &&
+          !aiSearchingRef.current
+        ) {
+          aiThinkingRef.current = true;
+          aiTimerRef.current = targetSec;
+        } else if (aiThinkingRef.current) {
+          aiTimerRef.current = Math.min(aiTimerRef.current, targetSec);
+        }
+      }
     }
     gameAudio.playCrispClick();
   }, []);
@@ -8744,15 +8767,22 @@ export default function App() {
       if (matchModeRef.current === 'ai_vs_ai') {
         furigomaRef.current = null;
         playerSideRef.current = 'SENTE';
-        aiThinkingRef.current = true;
-        aiTimerRef.current = Math.min(
-          0.6,
-          SPECTATOR_SPEED_CONFIG[spectatorSpeedRef.current].delayMs / 1000,
-        );
+        if (spectatorSpeedRef.current === 'manual') {
+          aiThinkingRef.current = false;
+          aiTimerRef.current = 0;
+        } else {
+          aiThinkingRef.current = true;
+          aiTimerRef.current = Math.min(
+            0.6,
+            SPECTATOR_SPEED_CONFIG[spectatorSpeedRef.current].delayMs / 1000,
+          );
+        }
         showCallout(
           'AI観戦開始',
           'sumi',
-          `${formatAiLabel('SENTE', senteAiDiffRef.current, true, aiSettingsRef.current.spectatorSenteStyle, aiSettingsRef.current.spectatorSenteDefense)} vs ${formatAiLabel('GOTE', goteAiDiffRef.current, true, aiSettingsRef.current.spectatorGoteStyle, aiSettingsRef.current.spectatorGoteDefense)}`,
+          spectatorSpeedRef.current === 'manual'
+            ? '手動送りモード（盤面クリック・Spaceで1手ずつ進行）'
+            : `${formatAiLabel('SENTE', senteAiDiffRef.current, true, aiSettingsRef.current.spectatorSenteStyle, aiSettingsRef.current.spectatorSenteDefense)} vs ${formatAiLabel('GOTE', goteAiDiffRef.current, true, aiSettingsRef.current.spectatorGoteStyle, aiSettingsRef.current.spectatorGoteDefense)}`,
           1.2,
         );
       } else {
@@ -10010,13 +10040,18 @@ export default function App() {
     setSpectatorPauseReason(null);
 
     // Schedule AI move cleanly so gameplay resumes immediately without freezing or double-firing
-    aiThinkingRef.current = true;
-    aiTimerRef.current = isSpec
-      ? Math.max(
-          0.25,
-          SPECTATOR_SPEED_CONFIG[spectatorSpeedRef.current].delayMs / 1000,
-        )
-      : 0.35;
+    if (isSpec && spectatorSpeedRef.current === 'manual') {
+      aiThinkingRef.current = false;
+      aiTimerRef.current = 0;
+    } else {
+      aiThinkingRef.current = true;
+      aiTimerRef.current = isSpec
+        ? Math.max(
+            0.25,
+            SPECTATOR_SPEED_CONFIG[spectatorSpeedRef.current].delayMs / 1000,
+          )
+        : 0.35;
+    }
 
     setGameState((prev) => ({
       ...prev,
@@ -10514,6 +10549,17 @@ export default function App() {
       }
 
       if (matchModeRef.current === 'ai_vs_ai') {
+        // 手動送りモード時は盤面クリック／タップで次の1手へ進める
+        if (
+          e.button !== 2 &&
+          spectatorSpeedRef.current === 'manual' &&
+          gameStateRef.current.status === 'PLAYING' &&
+          reviewPlyIndexRef.current === null &&
+          !isOverlayBlockingRef() &&
+          !isResultModalOpenRef.current
+        ) {
+          handleSpectatorStep();
+        }
         return;
       }
       if (e.button === 2) {
@@ -10747,9 +10793,18 @@ export default function App() {
         return;
       }
 
-      // Spectator mode: Space toggles pause/resume; block human piece/undo/hint shortcuts
+      // Spectator mode:
+      // - manual speed: Space / Enter advances one move after reading the board & explanations
+      // - auto speed: Space toggles pause/resume
       if (matchModeRef.current === 'ai_vs_ai') {
-        if ((e.key === ' ' || e.code === 'Space') && !e.repeat) {
+        if (
+          spectatorSpeedRef.current === 'manual' &&
+          (e.key === ' ' || e.code === 'Space' || e.key === 'Enter') &&
+          !e.repeat
+        ) {
+          e.preventDefault();
+          handleSpectatorStep();
+        } else if ((e.key === ' ' || e.code === 'Space') && !e.repeat) {
           e.preventDefault();
           handleToggleSpectatorPause();
         }
@@ -13532,22 +13587,41 @@ export default function App() {
           <button
             type="button"
             onClick={handleSpectatorStep}
-            disabled={!spectatorPaused || isMidGamePreview}
-            title="一時停止中に1手進める"
+            disabled={
+              (!spectatorPaused && spectatorSpeed !== 'manual') ||
+              isMidGamePreview
+            }
+            title={
+              spectatorSpeed === 'manual'
+                ? '手動送り：クリック / Space / Enter で1手進める'
+                : '一時停止中に1手進める'
+            }
             data-testid="spectator-step-button"
-            className={`${btnBase} ${isPocket ? '' : 'w-[68px]'} bg-[#1E4B56] hover:bg-[#265E6B] disabled:opacity-40 border border-[#5FA8B8] text-[#F0FDFA]`}>
-            <span>{isPocket ? '1手' : '1手進む'}</span>
+            className={`${btnBase} ${isPocket ? '' : 'w-[76px]'} ${
+              spectatorSpeed === 'manual' && !isMidGamePreview
+                ? 'bg-[#0F766E] hover:bg-[#115E59] border-[#5EEAD4] text-[#F0FDFA]'
+                : 'bg-[#1E4B56] hover:bg-[#265E6B] border-[#5FA8B8] text-[#F0FDFA]'
+            } disabled:opacity-40 border`}>
+            <span>
+              {isPocket
+                ? spectatorSpeed === 'manual'
+                  ? '次手'
+                  : '1手'
+                : spectatorSpeed === 'manual'
+                  ? '次へ▶'
+                  : '1手進む'}
+            </span>
           </button>
 
           <div
             role="group"
             aria-label="対局速度"
-            className={`grid grid-cols-3 rounded-lg overflow-hidden border border-[#6E4D2D] bg-[#2C2118] shrink-0 ${
+            className={`grid grid-cols-4 rounded-lg overflow-hidden border border-[#6E4D2D] bg-[#2C2118] shrink-0 ${
               isPocket
                 ? 'w-full h-[24px] [@media(max-height:450px)]:h-[21px]'
-                : 'w-[90px] h-[28px]'
+                : 'w-[116px] h-[28px]'
             }`}>
-            {(['slow', 'normal', 'fast'] as SpectatorSpeed[]).map((spd) => (
+            {(['slow', 'normal', 'fast', 'manual'] as SpectatorSpeed[]).map((spd) => (
               <button
                 key={spd}
                 type="button"
@@ -14373,13 +14447,16 @@ export default function App() {
                 </button>
                 <button
                   onClick={handleSpectatorStep}
-                  disabled={!spectatorPaused || isMidGamePreview}
+                  disabled={
+                    (!spectatorPaused && spectatorSpeed !== 'manual') ||
+                    isMidGamePreview
+                  }
                   className="h-[30px] inline-flex items-center justify-center rounded bg-[#1E4B56] disabled:opacity-40 border border-[#5FA8B8] text-[11px] font-bold text-[#F0FDFA] whitespace-nowrap">
-                  1手進む
+                  {spectatorSpeed === 'manual' ? '次へ▶' : '1手進む'}
                 </button>
                 <button
                   onClick={() => {
-                    const order: SpectatorSpeed[] = ['slow', 'normal', 'fast'];
+                    const order: SpectatorSpeed[] = ['slow', 'normal', 'fast', 'manual'];
                     const next =
                       order[(order.indexOf(spectatorSpeed) + 1) % order.length];
                     handleChangeSpectatorSpeed(next);
@@ -17035,9 +17112,15 @@ export default function App() {
                       <span className="text-xs font-bold text-[#5C3A1E]">
                         対局スピード
                       </span>
-                      <div className="grid grid-cols-3 gap-1">
-                        {(['slow', 'normal', 'fast'] as SpectatorSpeed[]).map(
-                          (spd) => (
+                      <div className="grid grid-cols-4 gap-1">
+                        {(
+                          [
+                            'slow',
+                            'normal',
+                            'fast',
+                            'manual',
+                          ] as SpectatorSpeed[]
+                        ).map((spd) => (
                             <button
                               key={spd}
                               onClick={() => handleChangeSpectatorSpeed(spd)}
