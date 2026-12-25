@@ -365,7 +365,7 @@ export type AITacticalFocus =
 export type AIThinkingMode = 'holistic' | 'king_commander' | 'piece_autonomy';
 export type AIThinkingModeSelection = 'auto' | AIThinkingMode;
 export type AIThinkMode = 'standard' | 'deep';
-export type BoardLayoutMode = 'footer' | 'top-bottom' | 'max-board';
+export type BoardLayoutMode = 'header' | 'footer' | 'top-bottom' | 'max-board';
 export type AssistMode = 'both' | 'defense' | 'off';
 
 export const DEFAULT_ASSIST_MODE: AssistMode = 'both';
@@ -398,6 +398,7 @@ export const ASSIST_MODE_INFO: Record<
 export const DEFAULT_BOARD_LAYOUT_MODE: BoardLayoutMode = 'footer';
 
 export const BOARD_LAYOUT_MODE_ORDER: BoardLayoutMode[] = [
+  'header',
   'footer',
   'top-bottom',
   'max-board',
@@ -407,6 +408,13 @@ export const BOARD_LAYOUT_MODE_INFO: Record<
   BoardLayoutMode,
   {label: string; shortLabel: string; code: string; description: string}
 > = {
+  header: {
+    label: '最上部バー',
+    shortLabel: '最上部バー',
+    code: 'C',
+    description:
+      '画面最上部に棋譜と操作を1行集約。左右パネルと盤面の下端が揃い視線移動が少ないレイアウト。',
+  },
   footer: {
     label: '最下部バー',
     shortLabel: '最下部バー',

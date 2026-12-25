@@ -579,7 +579,12 @@ function saveStoredBool(key: string, enabled: boolean): void {
 function loadBoardLayoutMode(): BoardLayoutMode {
   try {
     const raw = localStorage.getItem(STORAGE_KEY_BOARD_LAYOUT_MODE);
-    if (raw === 'footer' || raw === 'top-bottom' || raw === 'max-board') {
+    if (
+      raw === 'header' ||
+      raw === 'footer' ||
+      raw === 'top-bottom' ||
+      raw === 'max-board'
+    ) {
       return raw;
     }
     return DEFAULT_BOARD_LAYOUT_MODE;
@@ -4696,7 +4701,8 @@ export default function App() {
     }
     const isMaxBoard = boardLayoutMode === 'max-board';
     const horizPad = stageSize.width >= 600 ? 12 : 8;
-    const vertPad = boardLayoutMode === 'footer' ? 12 : 8;
+    const vertPad =
+      boardLayoutMode === 'footer' || boardLayoutMode === 'header' ? 12 : 8;
     const flankGap = stageSize.width >= 760 ? 10 : stageSize.width >= 540 ? 8 : 6;
     const totalW = Math.max(240, stageSize.width - horizPad);
     const availH = Math.max(160, stageSize.height - vertPad);
@@ -16361,6 +16367,38 @@ export default function App() {
             <div
               style={{overflow: 'clip'}}
               className="flex-1 min-w-0 max-w-full h-full min-h-0 flex flex-col overflow-hidden bg-[#241C15]">
+              {/* MODE C ('header'): Full-Width Single-Row Unified Top Control & Kifu Bar above Board + Komadai */}
+              {!isPortraitViewport &&
+                boardLayoutMode === 'header' &&
+                (isPlaying || isMatchEnded) && (
+                  <div
+                    role="region"
+                    aria-label="棋譜・対局操作バー（最上部）"
+                    data-testid="layout-header-bar"
+                    className="w-full max-w-full h-[40px] [@media(max-height:450px)]:h-[34px] shrink-0 px-2.5 bg-[#2A1F16]/95 border-b border-[#6E4D2D] flex items-center justify-between gap-2 overflow-x-auto z-20">
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {renderKifuDrawerToggleBtn('bar')}
+                      {renderLatestMoveReadout('header')}
+                      {renderBarStepperButtons()}
+                    </div>
+                    <div className="flex-1 min-w-0 flex items-center gap-1 overflow-hidden">
+                      {renderBarJumpButtons()}
+                      {renderBoardNoticeChip(false)}
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {isMidGamePreview && (
+                        <button
+                          type="button"
+                          onClick={handleReturnToFinalPly}
+                          className="w-[82px] h-[28px] shrink-0 inline-flex items-center justify-center rounded-lg bg-[#BA2B20] hover:bg-[#9E2219] border border-[#FCA5A5] text-[#FFFBEB] text-xs font-extrabold whitespace-nowrap transition-colors">
+                          対局に戻る
+                        </button>
+                      )}
+                      {renderActionControls('bar')}
+                    </div>
+                  </div>
+                )}
+
               {/* MODE A ('top-bottom'): Top Single-Row Kifu Bar above Board + Komadai (Fixed-slot left cluster = 0px stepper shift, zero clipping!) */}
               {!isPortraitViewport &&
                 boardLayoutMode === 'top-bottom' &&
@@ -16562,7 +16600,8 @@ export default function App() {
                   <div
                     ref={canvasStageRef}
                     className={`relative z-10 flex-1 min-w-0 min-h-0 flex justify-center overflow-hidden px-1 sm:px-1.5 ${
-                      !isPortraitViewport && boardLayoutMode === 'footer'
+                      !isPortraitViewport &&
+                  (boardLayoutMode === 'footer' || boardLayoutMode === 'header')
                         ? 'items-start pt-1.5 pb-1 [@media(max-height:450px)]:pt-1'
                         : 'items-center py-1'
                     }`}>
