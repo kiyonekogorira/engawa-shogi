@@ -4576,9 +4576,9 @@ function getDefenseCategoryBadgeClass(category: DefenseCategory): string {
 }
 
 const THINKING_MODE_PANEL_CAPTION: Record<AIThinkingMode, string> = {
-  king_commander: '従来の7分類連携と玉の戦術採択（クラシック版）',
-  piece_autonomy: '駒ごとの格言辞書・リスク予測・囲い許容幅・「駒の知恵帳」連動',
-  holistic: '全体の均衡を重視した安定型',
+  king_commander: '損を避けて堅実に連携するシンプル派（理由も簡潔）',
+  piece_autonomy: '格言・リスク・見送り理由まで語る学び＆カスタム派（既定）',
+  holistic: '駒得と玉安全を均等に読む正統派の安定型（比較基準）',
 };
 
 const DEFENSE_PANEL_BTN_LABEL: Record<ConcreteAIDefenseTactic, string> = {
