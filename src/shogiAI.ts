@@ -11516,6 +11516,78 @@ export function resetAIResignCounters(): void {
     hopelessNoEscapeTurns: 0,
     lastPly: -1,
   };
+  midTermPlanBySide.SENTE = null;
+  midTermPlanBySide.GOTE = null;
+}
+
+/**
+ * フェーズ5 (R5-3): 中期の作戦メモリ（piece_autonomy 専用）。
+ * 互角帯 40cp 内で方針の一貫性（囲い構築・突破・封じ等）を数手維持し、
+ * 王手・詰めろ・大駒危機・戦術的フォールバック・巻き戻し・新規対局時は即リセットする。
+ */
+interface MidTermPlanMemory {
+  category: string;
+  label: string;
+  ttl: number;
+  lastMoveCount: number;
+}
+
+const midTermPlanBySide: Record<Side, MidTermPlanMemory | null> = {
+  SENTE: null,
+  GOTE: null,
+};
+
+function getActiveMidTermPlan(
+  side: Side,
+  moveCount: number,
+  inCrisis: boolean,
+): MidTermPlanMemory | null {
+  const prev = midTermPlanBySide[side];
+  if (!prev) return null;
+  if (moveCount < prev.lastMoveCount || prev.ttl <= 0 || inCrisis) {
+    midTermPlanBySide[side] = null;
+    return null;
+  }
+  return prev;
+}
+
+function updateMidTermPlanMemory(state: ShogiState, decision: AIDecision): void {
+  const side = state.turn;
+  const prop = decision.adoptedProposal;
+  if (!prop || prop.thinkingMode !== 'piece_autonomy') {
+    return;
+  }
+  // 王手・詰めろ受け・詰み・入玉・緊急対応などの戦術的フォールバック時は即リセット
+  if (prop.isTacticalFallback) {
+    midTermPlanBySide[side] = null;
+    return;
+  }
+  const prev = midTermPlanBySide[side];
+  if (prev && state.moveCount >= prev.lastMoveCount && prev.category === prop.category) {
+    const nextTtl = prev.ttl - 1;
+    midTermPlanBySide[side] =
+      nextTtl > 0
+        ? {
+            category: prop.category,
+            label: prop.label,
+            ttl: nextTtl,
+            lastMoveCount: state.moveCount,
+          }
+        : null;
+  } else {
+    midTermPlanBySide[side] = {
+      category: prop.category,
+      label: prop.label,
+      ttl: 3,
+      lastMoveCount: state.moveCount,
+    };
+  }
+}
+
+export function getMidTermPlanSnapshot(
+  side: Side,
+): Readonly<MidTermPlanMemory> | null {
+  return midTermPlanBySide[side];
 }
 
 /**
@@ -11757,6 +11829,7 @@ function finalizeRecordedDecision(
 ): AIDecision {
   if (!skipHistoryRecording && decision.action === 'MOVE' && decision.move) {
     recordExecutedPieceMove(state, decision.move);
+    updateMidTermPlanMemory(state, decision);
   }
   return decision;
 }
@@ -22091,6 +22164,30 @@ function evaluateMovePurposeAutonomy(
       const maximWeightMul = maximSuppressed
         ? 0
         : clampNumber(moveProp.maximWeightMultiplier ?? 1.0, 0.5, 1.45);
+
+      // フェーズ5 (R5-3): 中期の作戦メモリによる穏やかな一貫性後押し（実効最大 +7cp、互角帯 40cp 内のみ）
+      // 王手・危機時は即リセットし、明確な探索差（>40cp）は決して覆さない。
+      const hasImminentCrisisForPlan =
+        crisisBefore.hasKingFlankPromotionCrisis ||
+        crisisBefore.hasKingFlankMajorEntryCrisis ||
+        crisisBefore.hasRookBackedCampBreakCrisis ||
+        crisisBefore.hasEnemyCloseGeneralThreat;
+      const activePlan = getActiveMidTermPlan(
+        side,
+        state.moveCount,
+        inCheckNow || hasVerifiedCrisis || hasImminentCrisisForPlan,
+      );
+      if (
+        activePlan &&
+        !maximSuppressed &&
+        zeroPurposeBacktrackPen === 0 &&
+        !entry.isSeeBlunder &&
+        rs?.seeRisk !== 'heavy_loss' &&
+        (moveProp.category === activePlan.category ||
+          moveProp.categories.includes(activePlan.category as never))
+      ) {
+        delta += 14;
+      }
 
       if (hasAnyRisk && rs) {
         moveProp.readingHolds = pushDecision.readingHolds;
