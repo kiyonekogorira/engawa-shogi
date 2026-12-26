@@ -10569,6 +10569,7 @@ export default function App() {
     (e: React.PointerEvent<HTMLDivElement>) => {
       if (
         e.button === 2 ||
+        isPortraitViewport ||
         matchModeRef.current !== 'ai_vs_ai' ||
         gameStateRef.current.status !== 'PLAYING' ||
         reviewPlyIndexRef.current !== null ||
@@ -10589,7 +10590,7 @@ export default function App() {
       }
       handleSpectatorStagePointerDown();
     },
-    [handleSpectatorStagePointerDown],
+    [handleSpectatorStagePointerDown, isPortraitViewport],
   );
 
   const handleCanvasPointerDown = useCallback(
@@ -14567,6 +14568,7 @@ export default function App() {
     return (
       <div
         data-testid={`portrait-hand-row-${position}`}
+        data-no-manual-step="true"
         className={`w-full h-[36px] shrink-0 px-1.5 bg-[#2F2319] flex items-center gap-1 overflow-hidden ${
           isTop
             ? 'border-b border-[#6E4D2D]'
@@ -14721,6 +14723,7 @@ export default function App() {
     return (
       <div
         data-testid="portrait-bottom-dock"
+        data-no-manual-step="true"
         className="flex-1 min-h-[164px] w-full max-w-full flex flex-col overflow-hidden bg-[#F7F1E3] text-[#1D140D] border-t border-[#6E4D2D]">
         {/* スマホ縦画面：終局時の「投了せず続行」「敗勢側を持って粘る」「分岐点」を盤の上から下部ドック内の1行横スクロールへ収納 */}
         {isResignEnded &&
