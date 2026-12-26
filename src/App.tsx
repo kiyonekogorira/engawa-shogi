@@ -14567,7 +14567,7 @@ export default function App() {
     return (
       <div
         data-testid={`portrait-hand-row-${position}`}
-        className={`w-full h-[40px] shrink-0 px-2 bg-[#2F2319] flex items-center gap-1.5 overflow-hidden ${
+        className={`w-full h-[36px] shrink-0 px-1.5 bg-[#2F2319] flex items-center gap-1 overflow-hidden ${
           isTop
             ? 'border-b border-[#6E4D2D]'
             : 'border-t border-[#6E4D2D]'
@@ -17123,7 +17123,12 @@ export default function App() {
               {/* PORTRAIT ONLY: Slim Board-Top Notice Strip removed so board & bottom dock stay spacious (latest move/reason live in bottom dock) */}
 
               {/* UNIFIED BOARD + KOMADAI STAGE BACKDROP (Engawa Tatami Mat spanning Left Komadai + Board + Right Komadai) */}
-              <div className="flex-1 min-w-0 min-h-0 flex p-1 [@media(max-height:450px)]:p-0.5 overflow-hidden bg-[#241C15]">
+              <div
+                className={`flex-1 min-w-0 min-h-0 flex overflow-hidden bg-[#241C15] ${
+                  isPortraitViewport
+                    ? 'p-0'
+                    : 'p-1 [@media(max-height:450px)]:p-0.5'
+                }`}>
                 <div
                   data-testid="board-stage-backdrop"
                   onPointerDown={handleBoardStageBackdropPointerDown}
@@ -17132,7 +17137,11 @@ export default function App() {
                     backgroundImage:
                       "url('assets/images/bg_engawa_tatami.png'), radial-gradient(circle at 50% 45%, #B5B899 0%, #9BA083 58%, #797E65 100%)",
                   }}
-                  className={`relative flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden rounded-xl border border-[#8D5B2B]/85 bg-cover bg-center shadow-[inset_0_1px_0_rgba(255,244,214,0.28),inset_0_0_28px_rgba(30,20,12,0.28),0_8px_22px_rgba(0,0,0,0.45)] ${
+                  className={`relative flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden bg-cover bg-center ${
+                    isPortraitViewport
+                      ? 'rounded-none border-0'
+                      : 'rounded-xl border border-[#8D5B2B]/85 shadow-[inset_0_1px_0_rgba(255,244,214,0.28),inset_0_0_28px_rgba(30,20,12,0.28),0_8px_22px_rgba(0,0,0,0.45)]'
+                  } ${
                     matchMode === 'ai_vs_ai' &&
                     !isMidGamePreview &&
                     !isMatchEnded
@@ -17242,7 +17251,9 @@ export default function App() {
                   {/* BOARD + WOODEN FLANKING KOMADAI STAGE */}
                   <div
                     ref={canvasStageRef}
-                    className="relative z-10 flex-1 min-w-0 min-h-0 flex justify-center items-center overflow-hidden px-1 sm:px-1.5 py-1">
+                    className={`relative z-10 flex-1 min-w-0 min-h-0 flex justify-center items-center overflow-hidden ${
+                      isPortraitViewport ? 'p-0' : 'px-1 sm:px-1.5 py-1'
+                    }`}>
                     {!isPortraitViewport ? (
                       isCompactFlankStacked ? (
                         /* PC中間幅モード：左右の外カラムは残したまま、持ち駒＆戦況を盤面の上下へ逃がして盤面を大きく保つ */
@@ -17631,14 +17642,14 @@ export default function App() {
                         data-testid="portrait-workspace-stack"
                         className="w-full h-full flex flex-col items-center overflow-hidden bg-[#241C15]">
                         {renderPortraitHandRow('top')}
-                        <div className="w-full shrink-0 py-1 px-1 flex items-center justify-center bg-[#241C15]">
+                        <div className="w-full shrink-0 p-0 flex items-center justify-center bg-[#241C15]">
                           <div
                             data-testid="portrait-square-board-frame"
                             style={{
                               width:
-                                'min(calc(100vw - 8px), max(220px, calc(100dvh - 44px - 80px - 208px)))',
+                                'min(100vw, max(240px, calc(100dvh - 70px - 72px - 164px)))',
                               height:
-                                'min(calc(100vw - 8px), max(220px, calc(100dvh - 44px - 80px - 208px)))',
+                                'min(100vw, max(240px, calc(100dvh - 70px - 72px - 164px)))',
                             }}
                             className="relative shrink-0 aspect-square flex items-center justify-center">
                             <canvas
