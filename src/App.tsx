@@ -14672,41 +14672,58 @@ export default function App() {
       proposal: typeof displayAdoptedProposals.SENTE,
       directive: typeof topCommanderDirective,
       pill: typeof topStrategyPill,
-    ) => (
-      <div
-        key={side}
-        data-testid={`portrait-proposal-card-${side}`}
-        className="snap-start snap-always rounded-lg bg-[#FFFDF7] border border-[#D4C09B] px-2.5 py-2 space-y-1 min-h-[84px] flex flex-col justify-center">
-        <div className="flex items-center justify-between gap-1.5">
-          <span className="text-[11px] font-extrabold text-[#5C3A1E] truncate">
-            {side === 'SENTE' ? '▲' : '△'} {label}
-          </span>
-          {pill && (
-            <span className="px-1.5 py-0.5 rounded bg-[#EFE5CE] border border-[#C7B089] text-[10px] font-bold text-[#3A2C21] whitespace-nowrap shrink-0">
-              {pill.thinkingModeLabel ?? pill.attackLabel}
+    ) => {
+      // 案2（最シンプル・チカチカなし）：手番側は明るい白背景、待機側は少し薄いベージュ背景で静かに見分ける
+      const isTurnActive = displayTurn === side;
+      return (
+        <div
+          key={side}
+          data-testid={`portrait-proposal-card-${side}`}
+          data-turn-active={isTurnActive ? 'true' : 'false'}
+          className={`snap-start snap-always rounded-lg border px-2.5 py-2 space-y-1 min-h-[84px] flex flex-col justify-center transition-colors duration-300 ${
+            isTurnActive
+              ? 'bg-[#FFFDF7] border-[#C7B089]'
+              : 'bg-[#EDE5D3]/75 border-[#D4C09B]/60 opacity-85'
+          }`}>
+          <div className="flex items-center justify-between gap-1.5">
+            <span
+              className={`text-[11px] font-extrabold truncate ${
+                isTurnActive ? 'text-[#5C3A1E]' : 'text-[#6B5440]'
+              }`}>
+              {side === 'SENTE' ? '▲' : '△'} {label}
             </span>
+            {pill && (
+              <span className="px-1.5 py-0.5 rounded bg-[#EFE5CE] border border-[#C7B089] text-[10px] font-bold text-[#3A2C21] whitespace-nowrap shrink-0">
+                {pill.thinkingModeLabel ?? pill.attackLabel}
+              </span>
+            )}
+          </div>
+          {proposal ? (
+            <>
+              <div
+                className={`text-xs font-bold leading-snug ${
+                  isTurnActive ? 'text-[#1D140D]' : 'text-[#4A3828]'
+                }`}>
+                {proposal.reasonJa}
+              </div>
+              {proposal.altCandidateNoteJa && (
+                <div className="text-[11px] text-[#5C4430] leading-snug">
+                  {proposal.altCandidateNoteJa}
+                </div>
+              )}
+            </>
+          ) : directive ? (
+            <div className="text-[11px] text-[#4A3828] leading-snug">
+              {directive.summaryLabel}
+            </div>
+          ) : (
+            <div className="text-[11px] text-[#6B5440]">
+              まだ指し手メモはありません
+            </div>
           )}
         </div>
-        {proposal ? (
-          <>
-            <div className="text-xs font-bold text-[#1D140D] leading-snug">
-              {proposal.reasonJa}
-            </div>
-            {proposal.altCandidateNoteJa && (
-              <div className="text-[11px] text-[#5C4430] leading-snug">
-                {proposal.altCandidateNoteJa}
-              </div>
-            )}
-          </>
-        ) : directive ? (
-          <div className="text-[11px] text-[#4A3828] leading-snug">
-            {directive.summaryLabel}
-          </div>
-        ) : (
-          <div className="text-[11px] text-[#6B5440]">まだ指し手メモはありません</div>
-        )}
-      </div>
-    );
+      );
+    };
 
     const tabCls = (id: 'reason' | 'assist' | 'kifu') => {
       const isActive = portraitDockTab === id;
@@ -14725,65 +14742,7 @@ export default function App() {
         data-testid="portrait-bottom-dock"
         data-no-manual-step="true"
         className="flex-1 min-h-[164px] w-full max-w-full flex flex-col overflow-hidden bg-[#F7F1E3] text-[#1D140D] border-t border-[#6E4D2D]">
-        {/* スマホ縦画面：終局時の「投了せず続行」「敗勢側を持って粘る」「分岐点」を盤の上から下部ドック内の1行横スクロールへ収納 */}
-        {isResignEnded &&
-          aftermathBarVisible &&
-          activeResignDiagnosis &&
-          resignReason &&
-          !isResultModalOpen && (
-            <div
-              data-testid="portrait-resign-dock-bar"
-              className="w-full shrink-0 px-2 py-1 bg-[#FFFBF0] border-b border-[#D97706]/55 flex items-center gap-1.5 overflow-x-auto touch-pan-x">
-              {canOfferAiResignContinue && (
-                <>
-                  <button
-                    type="button"
-                    onClick={handleContinueWithoutResign}
-                    data-testid="portrait-continue-no-resign-btn"
-                    className="h-[26px] px-2 shrink-0 rounded-md border border-[#047857] bg-[#065F46] text-[#ECFDF5] text-[11px] font-extrabold whitespace-nowrap">
-                    投了せず続行
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleTakeOverLosingSide}
-                    data-testid="portrait-takeover-losing-btn"
-                    className="h-[26px] px-2 shrink-0 rounded-md border border-[#B45309] bg-[#D97706] text-[#FFFBEB] text-[11px] font-extrabold whitespace-nowrap">
-                    敗勢側で粘る
-                  </button>
-                </>
-              )}
-              {activeResignDiagnosis.turningPoints.map((tp) => (
-                <button
-                  key={`${tp.moveNumber}-${tp.reasonLabel}`}
-                  type="button"
-                  onClick={() =>
-                    jumpToPlyWithPreview(tp.moveNumber, {
-                      closeModals: true,
-                      soundOverride: 'wood',
-                    })
-                  }
-                  className="h-[26px] px-2 shrink-0 rounded-md border border-[#D97706]/65 bg-[#FEF3C7] text-[#78350F] text-[11px] font-bold whitespace-nowrap">
-                  {tp.displayText}へ
-                </button>
-              ))}
-              {activeResignDiagnosis.chips.map((chip) => {
-                const st = getResignChipStyle(chip.highlightType);
-                const isActive = activeResignChipId === chip.id;
-                return (
-                  <button
-                    key={chip.id}
-                    type="button"
-                    onClick={() => handleToggleResignChip(chip, false)}
-                    aria-pressed={isActive}
-                    className={`h-[26px] px-2 shrink-0 rounded-md border text-[11px] font-bold whitespace-nowrap ${
-                      isActive ? st.active : st.idle
-                    }`}>
-                    {chip.label}
-                  </button>
-                );
-              })}
-            </div>
-          )}
+        {/* スマホ縦画面：終局時の診断チップ行（攻め筋なし等）は「結果」ボタン内と重複するため下部ドックから削除して視認領域を広げる */}
 
         {/* 途中局面プレビュー時の「対局に戻る」は上部 midgame-preview-bar に1本化（重複表示を削除して下部ドックの視認領域を確保） */}
 
