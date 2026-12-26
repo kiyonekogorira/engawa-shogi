@@ -14721,6 +14721,17 @@ export default function App() {
               まだ指し手メモはありません
             </div>
           )}
+          <div className="flex justify-end pt-0.5">
+            <span
+              data-testid={`portrait-proposal-turn-label-${side}`}
+              className={`px-1.5 py-0.5 rounded border text-[10px] font-bold leading-none whitespace-nowrap ${
+                isTurnActive
+                  ? 'bg-[#8D5B2B] border-[#6E441D] text-[#FFFBEB]'
+                  : 'bg-[#E7DCC6] border-[#C7B089]/70 text-[#6B5440]'
+              }`}>
+              {isTurnActive ? '手番側' : '待機側'}
+            </span>
+          </div>
         </div>
       );
     };
