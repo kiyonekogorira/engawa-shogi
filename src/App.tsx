@@ -14785,17 +14785,7 @@ export default function App() {
             </div>
           )}
 
-        {/* 途中局面プレビュー中のみ「対局に戻る」ボタンを表示（通常操作は上部ヘッダーに集約して重複と横スクロールを解消） */}
-        {(isPlaying || isMatchEnded) && isMidGamePreview && (
-          <div className="w-full h-[36px] shrink-0 px-2 bg-[#2A1F16] border-b border-[#6E4D2D] flex items-center justify-center">
-            <button
-              type="button"
-              onClick={handleReturnToFinalPly}
-              className="h-[26px] px-3 shrink-0 rounded-lg bg-[#BA2B20] hover:bg-[#9E2219] border border-[#FCA5A5] text-[#FFFBEB] text-xs font-extrabold whitespace-nowrap">
-              対局に戻る
-            </button>
-          </div>
-        )}
+        {/* 途中局面プレビュー時の「対局に戻る」は上部 midgame-preview-bar に1本化（重複表示を削除して下部ドックの視認領域を確保） */}
 
         {/* 3タブ切替ヘッダー */}
         <div className="shrink-0 px-2 pt-1.5 pb-1 grid grid-cols-3 gap-1.5 border-b border-[#D4C09B] bg-[#F3EAD3]">
@@ -15131,7 +15121,8 @@ export default function App() {
             </button>
           </div>
 
-          {/* Mobile Row 2 (< 640px): Fixed-column CSS Grid action bar (ZERO jitter, ZERO 360px overflow) */}
+          {/* Mobile Row 2 (< 640px): Fixed-column CSS Grid action bar (途中局面プレビュー中は操作無効のため非表示にして縦スペースを解放) */}
+          {!(isPortraitViewport && isMidGamePreview) && (
           <div className="flex sm:hidden w-full min-w-0">
             {isSpectatorMode ? (
               <div className="grid grid-cols-4 gap-1 w-full">
@@ -15220,6 +15211,7 @@ export default function App() {
               </div>
             )}
           </div>
+          )}
         </header>
       )}
 
@@ -15641,8 +15633,52 @@ export default function App() {
           </div>
         )}
 
-      {/* NON-BLOCKING MID-GAME SAFE READ-ONLY PREVIEW BAR — Disciplined 3-zone grid (1 row on lg:+, 2 clean rows on <lg:, 0px stepper shift!) */}
+      {/* NON-BLOCKING MID-GAME SAFE READ-ONLY PREVIEW BAR — Disciplined 3-zone grid on landscape; ultra-slim 1-row bar on portrait */}
       {isMidGamePreview && reviewPlyIndex !== null && (
+        isPortraitViewport ? (
+          <div
+            data-testid="midgame-preview-bar"
+            className="w-full max-w-full overflow-x-auto no-scrollbar px-2 py-1 bg-gradient-to-r from-[#FEF3C7] via-[#FDE68A] to-[#F7F1E3] text-[#1D140D] border-b-2 border-[#B45309] z-20 shrink-0 shadow flex items-center justify-between gap-1.5">
+            <div className="flex items-center gap-1 min-w-0">
+              <span
+                data-testid="midgame-preview-count"
+                className="h-[26px] px-1.5 inline-flex items-center justify-center rounded-md bg-[#3E2D20] text-[#FFFBEB] border border-[#8D5B2B]/80 text-[11px] font-extrabold whitespace-nowrap tabular-nums shrink-0">
+                {reviewPlyIndex}/{totalMatchPlies}手
+              </span>
+              <button
+                type="button"
+                onClick={() => handleReviewStep(-1)}
+                disabled={reviewPlyIndex <= 0}
+                aria-label="前の手"
+                className="w-[28px] h-[26px] inline-flex items-center justify-center rounded-md bg-[#4A3625] disabled:opacity-40 border border-[#8D5B2B] text-[#F7F1E3] text-xs font-extrabold shrink-0">
+                ◀
+              </button>
+              <button
+                type="button"
+                onClick={() => handleReviewStep(1)}
+                disabled={reviewPlyIndex >= totalMatchPlies}
+                aria-label="次の手"
+                className="w-[28px] h-[26px] inline-flex items-center justify-center rounded-md bg-[#4A3625] disabled:opacity-40 border border-[#8D5B2B] text-[#F7F1E3] text-xs font-extrabold shrink-0">
+                ▶
+              </button>
+              {reviewedKifuEntry && (
+                <span
+                  data-testid="midgame-preview-notation"
+                  className="text-[11px] font-bold text-[#1D140D] truncate min-w-0 ml-0.5"
+                  style={{fontFamily: THEME.fontSerif}}>
+                  {reviewedKifuEntry.notation}
+                </span>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={handleReturnToFinalPly}
+              data-testid="midgame-preview-return-btn"
+              className="h-[26px] px-2.5 shrink-0 inline-flex items-center justify-center rounded-md bg-[#BA2B20] hover:bg-[#9E2219] border border-[#FCA5A5] text-[#FFFBEB] text-[11px] font-extrabold whitespace-nowrap">
+              対局に戻る
+            </button>
+          </div>
+        ) : (
         <div
           data-testid="midgame-preview-bar"
           className="w-full max-w-full overflow-x-hidden px-1.5 sm:px-3 py-1.5 [@media(max-height:450px)]:py-1 bg-gradient-to-r from-[#FEF3C7] via-[#FDE68A] to-[#F7F1E3] text-[#1D140D] border-b-2 border-[#B45309] z-20 shrink-0 shadow">
@@ -15999,6 +16035,7 @@ export default function App() {
             </div>
           </div>
         </div>
+        )
       )}
 
       {/* NON-BLOCKING SPECTATOR AUTO-PAUSE ON MATE BAR — Sits cleanly below <header> without obscuring the 9x9 board */}
