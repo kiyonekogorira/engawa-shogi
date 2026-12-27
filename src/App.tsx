@@ -1848,10 +1848,10 @@ function buildTransitionCopy(
       safeTier === 4 && matePlies ? `${matePlies}手詰` : tierLabel;
     if (kind === 'initial') {
       return {
-        badgeText: alsoEscapedCheck ? '王手回避・被' : '被・脅威発生',
+        badgeText: alsoEscapedCheck ? '王手回避（要警戒）' : '相手の迫り',
         headline: alsoEscapedCheck
-          ? `${moverMark} 王手回避（被・${tierLabel}）`
-          : `${moverMark} 被・${tierLabel}`,
+          ? `${moverMark} 王手回避（相手の${tierLabel}）`
+          : `${moverMark} 相手の${tierLabel}`,
         sublabel:
           safeTier === 4 && matePlies
             ? `${oppPlainName}の${matePlies}手詰を許す`
@@ -1860,10 +1860,10 @@ function buildTransitionCopy(
     }
     if (kind === 'escalate') {
       return {
-        badgeText: alsoEscapedCheck ? '王手回避・被' : '被・脅威昇格',
+        badgeText: alsoEscapedCheck ? '王手回避（要警戒）' : '相手の攻め強まる',
         headline: alsoEscapedCheck
-          ? `${moverMark} 王手回避（被・${tierLabel}へ昇格）`
-          : `${moverMark} 被・${tierLabel}へ昇格`,
+          ? `${moverMark} 王手回避（相手の${tierLabel}へ）`
+          : `${moverMark} 相手の${tierLabel}へ悪化`,
         sublabel: prevLabel
           ? `${oppPlainName}の脅威が${prevLabel} → ${targetDetail}`
           : `${oppPlainName}の${targetDetail}を許す`,
@@ -1871,10 +1871,10 @@ function buildTransitionCopy(
     }
     if (kind === 'reestablished') {
       return {
-        badgeText: alsoEscapedCheck ? '王手回避・被' : '被・再成立',
+        badgeText: alsoEscapedCheck ? '王手回避（要警戒）' : '再び危ない',
         headline: alsoEscapedCheck
-          ? `${moverMark} 王手回避（被・再び${tierLabel}）`
-          : `${moverMark} 被・再び${tierLabel}`,
+          ? `${moverMark} 王手回避（再び相手の${tierLabel}）`
+          : `${moverMark} 再び相手の${tierLabel}`,
         sublabel:
           safeTier === 4 && matePlies
             ? `${oppPlainName}の${matePlies}手詰が再成立`
@@ -1882,8 +1882,8 @@ function buildTransitionCopy(
       };
     }
     return {
-      badgeText: alsoEscapedCheck ? '王手回避・被' : '被・攻守逆転',
-      headline: `${moverMark} 被・逆転の${tierLabel}`,
+      badgeText: alsoEscapedCheck ? '王手回避（要警戒）' : '形勢逆転・警戒',
+      headline: `${moverMark} 逆転され相手の${tierLabel}`,
       sublabel:
         safeTier === 4 && matePlies
           ? `${oppPlainName}の逆転${matePlies}手詰を許す`

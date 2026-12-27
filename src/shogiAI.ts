@@ -4963,7 +4963,8 @@ function formatProspectiveRiskNoteJa(
     return `${head}（読みで裏付け）`;
   }
   if (readingHolds === false) {
-    return `${head}（見送り）`;
+    // 採用済み提案に付いた場合でも「指したのに見送り」という矛盾が起きない表現にする
+    return `${head}（要注意）`;
   }
   if (riskSignals.seeRisk === 'mild_sac') {
     return `${head}（狙い次第）`;
@@ -9213,8 +9214,12 @@ function buildAltCandidateNoteJa(
     }
     const rs = prop?.riskSignals;
     if (rs && !prop?.readingHolds) {
-      if (rs.seeRisk === 'heavy_loss' || rs.seeRisk === 'mild_sac') {
-        picked = {entry: e, reason: '駒損になりそう'};
+      if (rs.seeRisk === 'heavy_loss') {
+        picked = {entry: e, reason: '大きな駒損になりそう'};
+        break;
+      }
+      if (rs.seeRisk === 'mild_sac') {
+        picked = {entry: e, reason: '軽い捨て駒は見送り'};
         break;
       }
       if (rs.discoveredHangRisk) {
@@ -9229,7 +9234,7 @@ function buildAltCandidateNoteJa(
     if (!picked) {
       picked = {
         entry: e,
-        reason: prop?.label ? `${prop.label}より本手を優先` : '別案を優先',
+        reason: prop?.label ? `${prop.label}狙いだが本手を優先` : '本手を優先',
       };
     }
   }
