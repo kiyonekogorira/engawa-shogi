@@ -4319,6 +4319,9 @@ export function analyzeAttackAssist(
       );
 
       let bestFollowUp: ShogiMove | null = null;
+      let bestFollowUpMate: ShogiMove | null = null;
+      let bestFollowUpNb2: Board | null = null;
+      let bestFollowUpNh2: Hands | null = null;
       for (const m2 of followUps) {
         if (performance.now() > deadline - 0.5) {
           timedOut = true;
@@ -4330,7 +4333,8 @@ export function analyzeAttackAssist(
           m2,
           attackerSide,
         );
-        if (findOnePlyMate(nb2, nh2, attackerSide)) {
+        const mate1AfterM2 = findOnePlyMate(nb2, nh2, attackerSide);
+        if (mate1AfterM2) {
           // Verify step-2 tsumero move m2 itself passes practical Conditions ①, ②, ③!
           const step2Eval = evaluatePracticalTsumeroMove(
             item.nb,
@@ -4348,6 +4352,9 @@ export function analyzeAttackAssist(
           );
           if (step2Eval.status === 'CONFIRMED') {
             bestFollowUp = m2;
+            bestFollowUpMate = mate1AfterM2;
+            bestFollowUpNb2 = nb2;
+            bestFollowUpNh2 = nh2;
             break;
           }
           if (step2Eval.status === 'TIMEOUT') {
@@ -4370,6 +4377,22 @@ export function analyzeAttackAssist(
           attackerSide,
         );
         const move2Route = formatMoveRoute(bestFollowUp);
+        const mate1Label =
+          bestFollowUpMate && bestFollowUpNb2 && bestFollowUpNh2
+            ? formatKifuNotation(
+                createCleanState(
+                  bestFollowUpNb2,
+                  bestFollowUpNh2,
+                  attackerSide,
+                  bestFollowUp,
+                ),
+                bestFollowUpMate,
+                attackerSide,
+              )
+            : null;
+        const followUpMateDesc = mate1Label
+          ? `次 ${mate1Label} で1手詰の詰めろ`
+          : '次1手詰の詰めろ';
         const reason = describeMoveReason(
           board,
           hands,
@@ -4381,7 +4404,7 @@ export function analyzeAttackAssist(
             preApplied: {board: item.nb, hands: item.nh},
           },
         );
-        const followUpLine = `①詰めろ狙い → ②放置なら ${move2Label}（次1手詰の詰めろ）`;
+        const followUpLine = `①詰めろ狙い → ②放置なら ${move2Label}（${followUpMateDesc}）`;
         nitesukiCandidates.push({
           move: item.move,
           moveKey: item.moveKey,
@@ -4399,7 +4422,7 @@ export function analyzeAttackAssist(
           followUpRoute: move2Route,
           followUpMatePlies: 1,
           followUpLine,
-          displayLine: `① ${move1Label}（${move1Route}）→ 放置なら ② ${move2Label}（${move2Route}・次1手詰の詰めろ）`,
+          displayLine: `① ${move1Label}（${move1Route}）→ 放置なら ② ${move2Label}（${move2Route}・${followUpMateDesc}）`,
           score: 5000 + item.score,
         });
       }

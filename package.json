@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test:endgame": "node -e \"const esbuild = require('esbuild'); const out = require('os').tmpdir() + '/engawa_endgame_test.cjs'; esbuild.buildSync({ entryPoints: ['tests/endgame_nitesuki_regression.ts'], bundle: true, platform: 'node', format: 'cjs', outfile: out }); require(out);\""
   },
   "dependencies": {
     "@types/qrcode": "^1.5.6",

@@ -18749,6 +18749,13 @@ export default function App() {
                     </div>
                   )}
 
+                  {/* 最善手前提の注記（投了判断・評価値の見方） */}
+                  <p
+                    data-testid="result-best-play-note"
+                    className="w-full text-[11px] leading-snug text-[#6B5440] text-center pt-0.5">
+                    ※ 双方が最善手を指し続けた場合の推定
+                  </p>
+
                   {/* Feature D: AI Resignation Continuation & Takeover Buttons */}
                   {canOfferAiResignContinue && (
                     <div
