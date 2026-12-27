@@ -393,7 +393,9 @@ export function buildResignDiagnosis(
   const majorDeficit = majorBalanceDiff > 0;
   const oppHasDragon = oppCounts.boardDragons.length > 0;
   const oppHasHorse = oppCounts.boardHorses.length > 0;
-  const kingExposed = ownGuards <= 1;
+  const ownKingInEnemyCamp =
+    ownKing !== null && isInPromotionZone(ownKing[0], resignedSide);
+  const kingExposed = ownGuards <= 1 && !ownKingInEnemyCamp;
 
   // Minor piece loss comparison
   // 大駒でリードしている場合や、小駒の合計枚数が互角（実質トレード）の場合は誤解を避けて「〜損」チップを抑える
@@ -525,7 +527,7 @@ export function buildResignDiagnosis(
     });
   }
 
-  if ((kingExposed || !ownCastle) && ownKing && chips.length < 5) {
+  if (!ownKingInEnemyCamp && (kingExposed || !ownCastle) && ownKing && chips.length < 5) {
     chips.push({
       id: 'king_exposure',
       label: !ownCastle && ownGuards === 0 ? '囲い崩壊' : '自玉の露出',

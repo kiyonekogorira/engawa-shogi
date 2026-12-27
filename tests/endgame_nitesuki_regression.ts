@@ -303,3 +303,36 @@ assert.ok(
 );
 
 console.log('PASS: 投了診断 minor_loss チップ抑止テスト（大駒リード／互角トレード／実損）');
+
+// --- Test 5: 入玉中（敵陣にいる玉）では「囲い崩壊」「自玉の露出」を出さない ---
+const sEnteredKing = makeState((b) => {
+  put(b, 5, 1, 'GOTE', 'K');
+  put(b, 3, 2, 'SENTE', 'K'); // 先手玉が敵陣（2段目）へ入玉
+});
+const dEnteredKing = buildResignDiagnosis(
+  sEnteredKing,
+  'SENTE',
+  'hopeless_deficit',
+);
+assert.ok(
+  !dEnteredKing.chips.some((c) => c.id === 'king_exposure'),
+  '入玉中の玉には king_exposure（囲い崩壊／自玉の露出）チップを出さないこと',
+);
+
+const sOwnCampExposed = makeState((b) => {
+  put(b, 5, 1, 'GOTE', 'K');
+  put(b, 5, 9, 'SENTE', 'K'); // 先手玉が自陣（9段目）で守りゼロ
+});
+const dOwnCampExposed = buildResignDiagnosis(
+  sOwnCampExposed,
+  'SENTE',
+  'hopeless_deficit',
+);
+assert.ok(
+  dOwnCampExposed.chips.some(
+    (c) => c.id === 'king_exposure' && c.label === '囲い崩壊',
+  ),
+  '自陣で守りゼロの玉には「囲い崩壊」チップを出すこと',
+);
+
+console.log('PASS: 投了診断 king_exposure チップ抑止テスト（入玉中／自陣崩壊）');
