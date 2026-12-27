@@ -1785,6 +1785,145 @@ export function generateTacticalMoves(
 /**
  * Formats a move in official Japanese Kifu notation (▲７六歩, △同銀, ▲２二角成, ▲４五歩打).
  */
+/**
+ * 公式棋譜用の成り駒表記を返す（龍・馬・と・成銀・成桂・成香）。
+ * 駒説明UI用の PIECE_KANJI.promotedName（龍王・龍馬・と金）には影響させない。
+ */
+function getKifuPromotedPieceName(type: BasePieceType): string {
+  switch (type) {
+    case 'R':
+      return '龍';
+    case 'B':
+      return '馬';
+    case 'P':
+      return 'と';
+    default:
+      return PIECE_KANJI[type].promotedName;
+  }
+}
+
+/**
+ * 同じ移動先・同じ駒種（成り状態含む）で別のマスから動ける味方の合法手がある場合に、
+ * 日本将棋連盟の標準ルールに従って動作修飾子（右 / 左 / 直 / 上 / 引 / 寄 等）を返す。
+ */
+function resolveMoveDisambiguator(
+  stateBefore: ShogiState,
+  move: ShogiMove,
+  side: Side,
+  movingPiece: Piece,
+): string {
+  if (
+    move.isDrop ||
+    move.fromRow === undefined ||
+    move.fromCol === undefined ||
+    movingPiece.type === 'K'
+  ) {
+    return '';
+  }
+
+  const legal = getLegalMoves(stateBefore.board, stateBefore.hands, side);
+  const peers = legal.filter((m) => {
+    if (m.isDrop || m.fromRow === undefined || m.fromCol === undefined) {
+      return false;
+    }
+    if (m.toRow !== move.toRow || m.toCol !== move.toCol) return false;
+    const p = stateBefore.board[m.fromRow]?.[m.fromCol];
+    if (!p || p.side !== side) return false;
+    return p.type === movingPiece.type && p.promoted === movingPiece.promoted;
+  });
+  if (peers.length <= 1) return '';
+
+  // 同じ移動先・同じ駒種でも、同一マスからの「成／不成」だけの重複は1駒として扱う
+  const uniqueOrigins = new Map<string, ShogiMove>();
+  for (const m of peers) {
+    const key = `${m.fromRow},${m.fromCol}`;
+    if (!uniqueOrigins.has(key)) uniqueOrigins.set(key, m);
+  }
+  const originPeers = Array.from(uniqueOrigins.values());
+  if (originPeers.length <= 1) return '';
+
+  // 手番側から見た相対方向・相対左右座標に変換
+  // 先手: 前進は row 減 / 右は col 増（9筋=col0 〜 1筋=col8）
+  // 後手: 上下左右が逆
+  const dirSign = side === 'SENTE' ? -1 : 1;
+  const rightSign = side === 'SENTE' ? 1 : -1;
+
+  const getMotion = (m: ShogiMove): '上' | '寄' | '引' => {
+    const forward = (m.toRow - m.fromRow!) * dirSign;
+    if (forward > 0) return '上';
+    if (forward === 0) return '寄';
+    return '引';
+  };
+
+  const myMotion = getMotion(move);
+  const myRightCoord = move.fromCol * rightSign;
+
+  // 1. 動作方向（上 / 寄 / 引）だけで一意に決まる場合
+  const sameMotionPeers = originPeers.filter((m) => getMotion(m) === myMotion);
+  if (sameMotionPeers.length === 1) {
+    return myMotion;
+  }
+
+  // 2. 金・銀・成銀・成桂・成香・と金で「直」（真後ろから1マス前進）の判定
+  const canUseChoku =
+    movingPiece.type === 'G' ||
+    movingPiece.type === 'S' ||
+    (movingPiece.promoted &&
+      (movingPiece.type === 'P' ||
+        movingPiece.type === 'L' ||
+        movingPiece.type === 'N'));
+  const isStraightForward =
+    move.fromCol === move.toCol && (move.toRow - move.fromRow) * dirSign === 1;
+  if (canUseChoku && isStraightForward && sameMotionPeers.length >= 2) {
+    return '直';
+  }
+
+  // 3. 同じ動作方向の中で左右だけで決まるか、同筋衝突により「右/左＋動作」が必要かを判定
+  const isRightmostInMotion = sameMotionPeers.every(
+    (m) => m.fromCol! * rightSign <= myRightCoord,
+  );
+  const isLeftmostInMotion = sameMotionPeers.every(
+    (m) => m.fromCol! * rightSign >= myRightCoord,
+  );
+  const hasSameFileOtherMotion = originPeers.some(
+    (m) =>
+      (m.fromRow !== move.fromRow || m.fromCol !== move.fromCol) &&
+      m.fromCol === move.fromCol &&
+      getMotion(m) !== myMotion,
+  );
+  const sidePeersCount = isRightmostInMotion
+    ? originPeers.filter((m) => m.fromCol! * rightSign > myRightCoord).length
+    : originPeers.filter((m) => m.fromCol! * rightSign < myRightCoord).length;
+
+  // 同じ動作方向が2枚以上あり、自分がその方向の右端／左端なら「右」／「左」
+  if (isRightmostInMotion && !isLeftmostInMotion) {
+    // 同じ筋に別方向の駒もいる場合は「右＋動作」で一意化する
+    if (hasSameFileOtherMotion && sidePeersCount === 0 && sameMotionPeers.length >= 2) {
+      // 同一側に別動作駒があるか再確認（例：右に2枚以上ある場合のみ複合表記）
+      const sameColPeersAll = originPeers.filter(
+        (m) => m.fromCol === move.fromCol,
+      );
+      if (sameColPeersAll.length >= 2 && originPeers.length >= 3) {
+        return `右${myMotion}`;
+      }
+    }
+    return '右';
+  }
+  if (isLeftmostInMotion && !isRightmostInMotion) {
+    if (hasSameFileOtherMotion && sidePeersCount === 0 && sameMotionPeers.length >= 2) {
+      const sameColPeersAll = originPeers.filter(
+        (m) => m.fromCol === move.fromCol,
+      );
+      if (sameColPeersAll.length >= 2 && originPeers.length >= 3) {
+        return `左${myMotion}`;
+      }
+    }
+    return '左';
+  }
+
+  return myMotion;
+}
+
 export function formatKifuNotation(
   stateBefore: ShogiState,
   move: ShogiMove,
@@ -1799,22 +1938,26 @@ export function formatKifuNotation(
     : `${FULLWIDTH_FILES[move.toCol]}${KANJI_RANKS[move.toRow]}`;
 
   let pieceName: string;
+  let disambiguator = '';
   if (move.isDrop) {
     pieceName = PIECE_KANJI[move.pieceType].unpromoted;
   } else {
     const piece = stateBefore.board[move.fromRow!]?.[move.fromCol!];
     if (piece?.promoted) {
-      pieceName = PIECE_KANJI[move.pieceType].promotedName;
+      pieceName = getKifuPromotedPieceName(move.pieceType);
     } else if (move.pieceType === 'K') {
       pieceName = '玉';
     } else {
       pieceName = PIECE_KANJI[move.pieceType].unpromoted;
     }
+    if (piece) {
+      disambiguator = resolveMoveDisambiguator(stateBefore, move, side, piece);
+    }
   }
 
   let suffix = '';
   if (move.isDrop) {
-    // Check if another same-type piece on board could also reach this square, or always mark 打 for clarity
+    // 初心者にも分かりやすく、持ち駒から打つ手は常に「打」を明記する
     suffix = '打';
   } else if (move.promote) {
     suffix = '成';
@@ -1822,7 +1965,7 @@ export function formatKifuNotation(
     suffix = '不成';
   }
 
-  return `${mark}${destStr}${pieceName}${suffix}`;
+  return `${mark}${destStr}${pieceName}${disambiguator}${suffix}`;
 }
 
 /**

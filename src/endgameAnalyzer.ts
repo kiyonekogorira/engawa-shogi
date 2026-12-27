@@ -3824,7 +3824,7 @@ export function analyzeAttackAssist(
           );
           const move1Route = formatMoveRoute(item.move);
           const move2Label = formatKifuNotation(
-            createCleanState(item.nb, item.nh, attackerSide),
+            createCleanState(item.nb, item.nh, attackerSide, item.move),
             followUpMove,
             attackerSide,
           );

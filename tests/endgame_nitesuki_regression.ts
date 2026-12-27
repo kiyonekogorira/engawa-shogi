@@ -7,6 +7,8 @@ import {
   BasePieceType,
   Board,
   createInitialState,
+  formatKifuNotation,
+  getLegalMoves,
   Hands,
   ShogiState,
   Side,
@@ -123,9 +125,10 @@ assert.ok(
   `57手目 △３七歩成 は「まで1手詰」を含まないこと: ${cand37.followUpLine}`,
 );
 assert.ok(
-  cand37.followUpLine?.includes('△４八と金') &&
+  cand37.followUpLine?.includes('△４八と') &&
+    !cand37.followUpLine?.includes('と金') &&
     cand37.followUpLine?.includes('△５九飛打'),
-  `57手目 △３七歩成 に △４八と金 と次 △５九飛打 が併記されること: ${cand37.followUpLine}`,
+  `57手目 △３七歩成 に △４八と と次 △５九飛打 が併記されること: ${cand37.followUpLine}`,
 );
 
 const cand47 = a57.candidates.find((c) => c.kifuLabel.includes('４七香打'));
@@ -158,3 +161,99 @@ console.log('PASS: tests/endgame_nitesuki_regression.ts');
 console.log('  57手目 △３七歩成:', cand37.followUpLine);
 console.log('  57手目 △４七香打:', cand47.followUpLine);
 console.log('  58手目 △４八香成:', cand48.followUpLine);
+
+// --- Test 3: 公式棋譜表記（龍・馬・と / 「打」明記 / 右・左・直・上・引・寄 / 後手反転） ---
+const emptyHands = (): Hands => ({
+  SENTE: {R: 0, B: 0, G: 0, S: 0, N: 0, L: 0, P: 0},
+  GOTE: {R: 0, B: 0, G: 0, S: 0, N: 0, L: 0, P: 0},
+});
+function makeState(
+  setup: (b: Board) => void,
+  turn: Side = 'SENTE',
+): ShogiState {
+  const b = createEmptyBoard();
+  setup(b);
+  return {
+    ...createInitialState(),
+    board: b,
+    hands: emptyHands(),
+    turn,
+    lastMove: null,
+  };
+}
+function findNotation(
+  st: ShogiState,
+  fromFile: number,
+  fromRank: number,
+  toFile: number,
+  toRank: number,
+): string {
+  const m = getLegalMoves(st.board, st.hands, st.turn).find(
+    (mv) =>
+      !mv.isDrop &&
+      mv.fromRow === fromRank - 1 &&
+      mv.fromCol === 9 - fromFile &&
+      mv.toRow === toRank - 1 &&
+      mv.toCol === 9 - toFile,
+  );
+  assert.ok(m, `合法手が見つかりません: ${fromFile}${fromRank}->${toFile}${toRank}`);
+  return formatKifuNotation(st, m, st.turn);
+}
+
+// 3a. 先手：金 右 / 左
+const sGoldRL = makeState((b) => {
+  put(b, 5, 1, 'GOTE', 'K');
+  put(b, 5, 9, 'SENTE', 'K');
+  put(b, 6, 8, 'SENTE', 'G');
+  put(b, 4, 8, 'SENTE', 'G');
+});
+assert.equal(findNotation(sGoldRL, 4, 8, 5, 8), '▲５八金右');
+assert.equal(findNotation(sGoldRL, 6, 8, 5, 8), '▲５八金左');
+
+// 3b. 先手：金 左 / 直 / 右
+const sGoldChoku = makeState((b) => {
+  put(b, 5, 1, 'GOTE', 'K');
+  put(b, 1, 9, 'SENTE', 'K');
+  put(b, 6, 9, 'SENTE', 'G');
+  put(b, 5, 9, 'SENTE', 'G');
+  put(b, 4, 9, 'SENTE', 'G');
+});
+assert.equal(findNotation(sGoldChoku, 4, 9, 5, 8), '▲５八金右');
+assert.equal(findNotation(sGoldChoku, 5, 9, 5, 8), '▲５八金直');
+assert.equal(findNotation(sGoldChoku, 6, 9, 5, 8), '▲５八金左');
+
+// 3c. 先手：金 上 / 寄 / 引（動作方向だけで一意）
+const sGoldMotion = makeState((b) => {
+  put(b, 5, 1, 'GOTE', 'K');
+  put(b, 1, 9, 'SENTE', 'K');
+  put(b, 4, 9, 'SENTE', 'G');
+  put(b, 4, 8, 'SENTE', 'G');
+  put(b, 5, 7, 'SENTE', 'G');
+});
+assert.equal(findNotation(sGoldMotion, 4, 9, 5, 8), '▲５八金上');
+assert.equal(findNotation(sGoldMotion, 4, 8, 5, 8), '▲５八金寄');
+assert.equal(findNotation(sGoldMotion, 5, 7, 5, 8), '▲５八金引');
+
+// 3d. 後手視点反転：2筋の金が「左」、4筋の金が「右」（先手と逆！）
+const sGoteGold = makeState((b) => {
+  put(b, 5, 9, 'SENTE', 'K');
+  put(b, 5, 1, 'GOTE', 'K');
+  put(b, 4, 2, 'GOTE', 'G');
+  put(b, 2, 2, 'GOTE', 'G');
+}, 'GOTE');
+assert.equal(findNotation(sGoteGold, 4, 2, 3, 2), '△３二金右');
+assert.equal(findNotation(sGoteGold, 2, 2, 3, 2), '△３二金左');
+
+// 3e. 成り駒短縮（龍・馬・と）
+const sPromoted = makeState((b) => {
+  put(b, 5, 1, 'GOTE', 'K');
+  put(b, 5, 9, 'SENTE', 'K');
+  put(b, 3, 5, 'SENTE', 'R', true);
+  put(b, 7, 5, 'SENTE', 'B', true);
+  put(b, 5, 4, 'SENTE', 'P', true);
+});
+assert.equal(findNotation(sPromoted, 3, 5, 3, 4), '▲３四龍');
+assert.equal(findNotation(sPromoted, 7, 5, 6, 4), '▲６四馬');
+assert.equal(findNotation(sPromoted, 5, 4, 5, 3), '▲５三と');
+
+console.log('PASS: 公式棋譜表記テスト（龍・馬・と／右・左・直・上・引・寄／後手反転）');
