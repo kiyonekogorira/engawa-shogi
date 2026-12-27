@@ -3840,7 +3840,10 @@ export function analyzeAttackAssist(
               preApplied: {board: item.nb, hands: item.nh},
             },
           );
-          const followUpLine = `①詰めろ → ②放置なら ${move2Label} まで${followUpPlies}手詰`;
+          const followUpLine =
+            followUpPlies === 1
+              ? `①詰めろ → ②放置なら ${move2Label} まで1手詰`
+              : `①詰めろ → ②放置なら ${move2Label}…（${followUpPlies}手詰）`;
           niteCandidates.push({
             move: item.move,
             moveKey: item.moveKey,
@@ -3858,7 +3861,10 @@ export function analyzeAttackAssist(
             followUpRoute: move2Route,
             followUpMatePlies: followUpPlies,
             followUpLine,
-            displayLine: `① ${move1Label}（${move1Route}・詰めろ）→ 放置なら ② ${move2Label}（${move2Route}／${followUpPlies}手詰）`,
+            displayLine:
+              followUpPlies === 1
+                ? `① ${move1Label}（${move1Route}・詰めろ）→ 放置なら ② ${move2Label}（${move2Route}／1手詰）`
+                : `① ${move1Label}（${move1Route}・詰めろ）→ 放置なら ② ${move2Label}…（${move2Route}・${followUpPlies}手詰）`,
             score: 5000 + (followUpPlies === 1 ? 600 : 0) + item.score,
           });
         }
