@@ -18826,7 +18826,7 @@ function basicAlphaBeta(
       const m = scoredMoves[i].move;
       const {board: nb, hands: nh} = applyMoveRaw(board, hands, m, currentSide);
       const val = basicAlphaBeta(nb, nh, depth - 1, alpha, beta, opp, ctx);
-      if (ctx.aborted) return best === -Infinity ? alpha : best;
+      if (ctx.aborted) return 0;
       if (val > best) best = val;
       if (best > alpha) alpha = best;
       if (alpha >= beta) break;
@@ -18838,7 +18838,7 @@ function basicAlphaBeta(
       const m = scoredMoves[i].move;
       const {board: nb, hands: nh} = applyMoveRaw(board, hands, m, currentSide);
       const val = basicAlphaBeta(nb, nh, depth - 1, alpha, beta, opp, ctx);
-      if (ctx.aborted) return best === Infinity ? beta : best;
+      if (ctx.aborted) return 0;
       if (val < best) best = val;
       if (best < beta) beta = best;
       if (alpha >= beta) break;
@@ -28671,7 +28671,29 @@ export async function chooseAIMoveAsync(
           opp,
           ctx,
         );
-        if (ctx.aborted && isCancelled()) return null;
+        if (ctx.aborted) {
+          if (isCancelled()) return null;
+          if (scored.length > 0) break;
+          ctx.aborted = false;
+          score = evaluateSymmetric(
+            nb,
+            nh,
+            side,
+            difficulty,
+            engineOpts.useEndgameSpecialty,
+            state.moveCount + 1,
+          );
+        }
+        if (!Number.isFinite(score)) {
+          score = evaluateSymmetric(
+            nb,
+            nh,
+            side,
+            difficulty,
+            engineOpts.useEndgameSpecialty,
+            state.moveCount + 1,
+          );
+        }
         let pendingCheckBonus = 0;
         if (
           rootBiasW.rootCheckBonus > 0 &&
@@ -29518,7 +29540,7 @@ export function chooseAIMove(
           move,
           side,
         );
-        const val = basicAlphaBeta(
+        let val = basicAlphaBeta(
           nb,
           nh,
           searchDepth - 1,
@@ -29527,6 +29549,28 @@ export function chooseAIMove(
           opp,
           ctx,
         );
+        if (ctx.aborted) {
+          if (scored.length > 0) break;
+          ctx.aborted = false;
+          val = evaluateSymmetric(
+            nb,
+            nh,
+            side,
+            difficulty,
+            engineOpts.useEndgameSpecialty,
+            state.moveCount + 1,
+          );
+        }
+        if (!Number.isFinite(val)) {
+          val = evaluateSymmetric(
+            nb,
+            nh,
+            side,
+            difficulty,
+            engineOpts.useEndgameSpecialty,
+            state.moveCount + 1,
+          );
+        }
         // R1-4: 非同期版と同様に !useEnhancedSearch 時も pendingCheckBonus を統一計算
         let pendingCheckBonus = 0;
         if (

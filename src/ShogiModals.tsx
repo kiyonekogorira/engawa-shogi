@@ -3067,12 +3067,12 @@ export function KifuModal({
           const isOppMateCont = Boolean(
             tag.mateAttacker && tag.mateAttacker !== e.side,
           );
-          labels.push(isOppMateCont ? '被・詰み筋継続' : '詰み筋継続');
+          labels.push(isOppMateCont ? '相手の詰み筋継続' : '詰み筋継続');
         } else if (tag?.isHisshiContinuation) {
           const isOppHisshiCont = Boolean(
             tag.tsumeroAttacker && tag.tsumeroAttacker !== e.side,
           );
-          labels.push(isOppHisshiCont ? '被・必至継続' : '必至継続');
+          labels.push(isOppHisshiCont ? '相手の必至継続' : '必至継続');
         } else if (tag?.isCheck) {
           labels.push('王手');
         }
@@ -3676,8 +3676,8 @@ export function KifuModal({
                                   title={
                                     isOppMateCont
                                       ? tag?.matePlies
-                                        ? `${ply}手目：被・詰み筋継続（相手の詰み筋・残り${tag.matePlies}手詰）`
-                                        : `${ply}手目：被・詰み筋継続（相手の詰み筋が継続中）`
+                                        ? `${ply}手目：相手の詰み筋継続（残り${tag.matePlies}手詰）`
+                                        : `${ply}手目：相手の詰み筋継続（継続中）`
                                       : tag?.matePlies
                                         ? `${ply}手目：詰み筋継続（残り${tag.matePlies}手詰）`
                                         : `${ply}手目：詰み筋継続`
@@ -3691,7 +3691,7 @@ export function KifuModal({
                                       ? 'bg-[#FEF2F2] hover:bg-[#FEE2E2] border-[#FCA5A5] text-[#991B1B]'
                                       : 'bg-[#ECFDF5] hover:bg-[#D1FAE5] border-[#6EE7B7] text-[#065F46]'
                                   }`}>
-                                  {isOppMateCont ? '被・詰み筋継続' : '詰み筋継続'}
+                                  {isOppMateCont ? '相手の詰み筋継続' : '詰み筋継続'}
                                 </button>
                               ) : isHisshiCont ? (
                                 <button
@@ -3700,8 +3700,8 @@ export function KifuModal({
                                   title={
                                     isOppHisshiCont
                                       ? tag?.hisshiStartPly
-                                        ? `${ply}手目：被・必至継続（${tag.hisshiStartPly}手目で成立した相手の必至が継続中）`
-                                        : `${ply}手目：被・必至継続（相手の必至が継続中）`
+                                        ? `${ply}手目：相手の必至継続（${tag.hisshiStartPly}手目で成立）`
+                                        : `${ply}手目：相手の必至継続（継続中）`
                                       : tag?.hisshiStartPly
                                         ? `${ply}手目：必至継続（${tag.hisshiStartPly}手目で成立した必至が継続中）`
                                         : `${ply}手目：必至継続（王手回避後も必至が継続中）`
@@ -3715,7 +3715,7 @@ export function KifuModal({
                                       ? 'bg-[#FFF1F2] hover:bg-[#FFE4E6] border-[#FDA4AF] text-[#9F1239]'
                                       : 'bg-[#EDE9FE] hover:bg-[#DDD6FE] border-[#C4B5FD] text-[#5B21B6]'
                                   }`}>
-                                  {isOppHisshiCont ? '被・必至継続' : '必至継続'}
+                                  {isOppHisshiCont ? '相手の必至継続' : '必至継続'}
                                 </button>
                               ) : isCheckOnly ? (
                                 <button

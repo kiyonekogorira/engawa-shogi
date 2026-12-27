@@ -1678,10 +1678,10 @@ function formatKifuTransitionLabel(
 
   if (kind === 'check_escaped') {
     if (tier >= 4) {
-      return isOpponentThreat ? '被・詰み筋継続' : '詰み筋継続';
+      return isOpponentThreat ? '相手の詰み筋継続' : '詰み筋継続';
     }
     if (tier === 3) {
-      return isOpponentThreat ? '被・必至継続' : '必至継続';
+      return isOpponentThreat ? '相手の必至継続' : '必至継続';
     }
     return '王手回避';
   }
@@ -1704,15 +1704,15 @@ function formatKifuTransitionLabel(
     kind === 'reversal'
       ? `逆転・${tierLabel}`
       : kind === 'escalate'
-        ? `昇格・${tierLabel}`
+        ? `${tierLabel}へ`
         : kind === 'reestablished'
           ? `再・${tierLabel}`
           : tierLabel;
 
-  // Bug B fix: when the mover's own defensive move exposed/escalated the OPPONENT's threat,
-  // prefix clearly with `被・` so the viewer never mistakes whose threat it is!
+  // When the mover's own defensive move exposed/escalated the OPPONENT's threat,
+  // prefix clearly with `相手の` so the viewer immediately knows whose threat it is.
   if (isOpponentThreat) {
-    return alsoEscapedCheck ? `王手回避・被・${base}` : `被・${base}`;
+    return alsoEscapedCheck ? `王手回避（相手の${base}）` : `相手の${base}`;
   }
   return alsoEscapedCheck ? `王手回避・${base}` : base;
 }
@@ -1733,18 +1733,18 @@ function buildTransitionCopy(
     const isOpp = effMover !== actorSide;
     if (tier >= 4) {
       return {
-        badgeText: isOpp ? '被・詰み筋継続' : '詰み筋継続',
+        badgeText: isOpp ? '相手の詰み筋継続' : '詰み筋継続',
         headline: isOpp
-          ? `${formatSideMark(effMover)} 王手回避（被・詰み筋継続）`
+          ? `${formatSideMark(effMover)} 王手回避（相手の詰み筋継続）`
           : `${formatSideMark(effMover)} 王手回避（詰み筋継続）`,
         sublabel: '王手を凌ぐ・詰み筋は継続中',
       };
     }
     if (tier === 3) {
       return {
-        badgeText: isOpp ? '被・必至継続' : '必至継続',
+        badgeText: isOpp ? '相手の必至継続' : '必至継続',
         headline: isOpp
-          ? `${formatSideMark(effMover)} 王手回避（被・必至継続）`
+          ? `${formatSideMark(effMover)} 王手回避（相手の必至継続）`
           : `${formatSideMark(effMover)} 王手回避（必至継続）`,
         sublabel: '王手を凌ぐ・必至は継続中',
       };
@@ -3341,7 +3341,7 @@ function buildKifuMetadata(
           finalTransitionInfo = {
             kind: 'check_escaped',
             tier: 3,
-            label: isOppHisshi ? '被・必至継続' : '必至継続',
+            label: isOppHisshi ? '相手の必至継続' : '必至継続',
             tooltip: `${ply}手目：${copy.headline}（${copy.sublabel}）`,
             attacker: hisshiAtt,
             mover: moverSide,
@@ -9386,9 +9386,9 @@ export default function App() {
               prevAttacker: hisshiAttacker,
               matePlies: revTag.tsumeroPlies ?? null,
               isTsumeroNogare: false,
-              badgeText: isOppHisshiCont ? '被・必至継続' : '必至継続',
+              badgeText: isOppHisshiCont ? '相手の必至継続' : '必至継続',
               headline: isOppHisshiCont
-                ? `${formatSideMark(revMover)} 被・必至継続`
+                ? `${formatSideMark(revMover)} 相手の必至継続`
                 : `${formatSideMark(hisshiAttacker)} 必至継続`,
               sublabel: revTag.hisshiStartPly
                 ? `${revTag.hisshiStartPly}手目の${isOppHisshiCont ? `${formatPlainSideName(hisshiAttacker)}の` : ''}必至が継続中`
@@ -11780,7 +11780,7 @@ export default function App() {
         ply,
         notation: entry.notation,
         label,
-        badgeLabel: isOppHighlight ? `被・${label}` : undefined,
+        badgeLabel: isOppHighlight ? `相手の${label}` : undefined,
         detail: detail ?? oppDetail,
         tone,
         severity,
@@ -13366,7 +13366,7 @@ export default function App() {
           : displayMoveTag?.isMateContinuation
             ? displayIsOppMateCont
               ? {
-                  label: '被・詰み筋継続',
+                  label: '相手の詰み筋継続',
                   cls: 'bg-[#991B1B] text-[#FEF2F2] border-[#FCA5A5]',
                 }
               : {
@@ -13376,7 +13376,7 @@ export default function App() {
             : displayMoveTag?.isHisshiContinuation
               ? displayIsOppHisshiCont
                 ? {
-                    label: '被・必至継続',
+                    label: '相手の必至継続',
                     cls: 'bg-[#BE123C] text-[#FFF1F2] border-[#FDA4AF]',
                   }
                 : {
@@ -15730,7 +15730,7 @@ export default function App() {
                     (reviewedKifuEntry &&
                       reviewedTag.tsumeroAttacker &&
                       reviewedTag.tsumeroAttacker !== reviewedKifuEntry.side)
-                      ? '被・必至'
+                      ? '相手の必至'
                       : '必至'}
                   </span>
                 )}
@@ -15755,7 +15755,7 @@ export default function App() {
                           ? 'bg-[#FFF1F2] text-[#9F1239] border-[#FDA4AF]'
                           : 'bg-[#EDE9FE] text-[#5B21B6] border-[#C4B5FD]'
                       }`}>
-                      {isOpp ? '被・必至継続' : '必至継続'}
+                      {isOpp ? '相手の必至継続' : '必至継続'}
                     </span>
                   );
                 })()}
@@ -15782,7 +15782,7 @@ export default function App() {
                           ? 'bg-[#C2410C] text-[#FFF7ED] border-[#FDBA74]'
                           : 'bg-[#B45309] text-[#FFFBEB] border-[#FCD34D]'
                       }`}>
-                      {isOpp ? '被・詰めろ' : '詰めろ'}
+                      {isOpp ? '相手の詰めろ' : '詰めろ'}
                       {reviewedTag.tsumeroPlies ? (
                         <span className="hidden xl:inline">
                           ({reviewedTag.tsumeroPlies}手詰)
@@ -15812,7 +15812,7 @@ export default function App() {
                         : 'bg-[#4338CA] text-[#EEF2FF] border-[#A5B4FC]'
                     }`}>
                     {reviewedTag.transition?.isOpponentThreat
-                      ? '被・二手すき'
+                      ? '相手の二手すき'
                       : '二手すき'}
                   </span>
                 ) : reviewedTag?.isNitesukiContinuation &&
@@ -15843,7 +15843,7 @@ export default function App() {
                   );
                   const labelText =
                     reviewedTag.transition?.label ??
-                    (isOpp ? '被・詰み筋' : '詰み筋');
+                    (isOpp ? '相手の詰み筋' : '詰み筋');
                   return (
                     <span
                       data-testid="midgame-preview-mate-badge"
@@ -15881,7 +15881,7 @@ export default function App() {
                           ? 'bg-[#FEF2F2] text-[#991B1B] border-[#FCA5A5]'
                           : 'bg-[#ECFDF5] text-[#065F46] border-[#6EE7B7]'
                       }`}>
-                      {isOpp ? '被・詰み筋継続' : '詰み筋継続'}
+                      {isOpp ? '相手の詰み筋継続' : '詰み筋継続'}
                       {reviewedTag.matePlies ? (
                         <span className="hidden xl:inline">
                           （残り{reviewedTag.matePlies}手詰）
@@ -16264,7 +16264,7 @@ export default function App() {
                     );
                     const labelText =
                       reviewedTag?.transition?.label ??
-                      (isOpp ? '被・詰み筋' : '詰み筋');
+                      (isOpp ? '相手の詰み筋' : '詰み筋');
                     return (
                       <span
                         data-testid="review-mate-start-badge"
@@ -16297,7 +16297,7 @@ export default function App() {
                     );
                     const labelText =
                       reviewedTag.transition?.label ??
-                      (isOpp ? '被・詰み筋' : '詰み筋');
+                      (isOpp ? '相手の詰み筋' : '詰み筋');
                     return (
                       <span
                         data-testid="review-mate-badge"
@@ -16333,8 +16333,8 @@ export default function App() {
                         title={
                           isOpp
                             ? reviewedTag.matePlies
-                              ? `被・詰み筋継続（相手の詰み筋・残り${reviewedTag.matePlies}手詰）`
-                              : '被・詰み筋継続（相手の詰み筋が継続中）'
+                              ? `相手の詰み筋継続（残り${reviewedTag.matePlies}手詰）`
+                              : '相手の詰み筋継続（継続中）'
                             : reviewedTag.matePlies
                               ? `詰み筋継続（残り${reviewedTag.matePlies}手詰）`
                               : reviewedTag.mateStartPly
@@ -16346,7 +16346,7 @@ export default function App() {
                             ? 'bg-[#FEF2F2] text-[#991B1B] border-[#FCA5A5]'
                             : 'bg-[#ECFDF5] text-[#065F46] border-[#6EE7B7]'
                         }`}>
-                        {isOpp ? '被・詰み筋継続' : '詰み筋継続'}
+                        {isOpp ? '相手の詰み筋継続' : '詰み筋継続'}
                         {reviewedTag.matePlies ? (
                           <span className="hidden xl:inline">
                             （残り{reviewedTag.matePlies}手詰）
@@ -16370,7 +16370,7 @@ export default function App() {
                             ? 'bg-[#BE123C] text-[#FFF1F2] border-[#FDA4AF]'
                             : 'bg-[#9F1239] text-[#FFF1F2] border-[#FDA4AF]'
                         }`}>
-                        {isOpp ? '被・必至' : '必至'}
+                        {isOpp ? '相手の必至' : '必至'}
                       </span>
                     );
                   })()}
@@ -16395,7 +16395,7 @@ export default function App() {
                             ? 'bg-[#FFF1F2] text-[#9F1239] border-[#FDA4AF]'
                             : 'bg-[#EDE9FE] text-[#5B21B6] border-[#C4B5FD]'
                         }`}>
-                        {isOpp ? '被・必至継続' : '必至継続'}
+                        {isOpp ? '相手の必至継続' : '必至継続'}
                       </span>
                     );
                   })()}
@@ -16423,7 +16423,7 @@ export default function App() {
                             : 'bg-[#B45309] text-[#FFFBEB] border-[#FCD34D]'
                         }`}>
                         {isOpp ? (
-                          '被・詰めろ'
+                          '相手の詰めろ'
                         ) : decisiveTsumeroPly !== null &&
                           reviewPlyIndex === decisiveTsumeroPly ? (
                           <>
@@ -16457,7 +16457,7 @@ export default function App() {
                           : 'bg-[#4338CA] text-[#EEF2FF] border-[#A5B4FC]'
                       }`}>
                       {reviewedTag.transition?.isOpponentThreat
-                        ? '被・二手すき'
+                        ? '相手の二手すき'
                         : '二手すき'}
                     </span>
                   ) : reviewedTag?.isNitesukiContinuation &&
