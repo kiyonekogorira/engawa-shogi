@@ -14700,12 +14700,34 @@ export default function App() {
           </div>
           {proposal ? (
             <>
+              {proposal.label && (
+                <div className="flex flex-wrap items-center gap-1">
+                  <span className="text-[11px] font-extrabold text-[#5C3A1E] leading-snug">
+                    {proposal.label}
+                    {proposal.proposerLabel
+                      ? `（${[
+                          proposal.proposerLabel,
+                          ...(proposal.isTacticalFallback
+                            ? []
+                            : proposal.partnerLabels),
+                        ].join('・')}）`
+                      : ''}
+                  </span>
+                </div>
+              )}
               <div
                 className={`text-xs font-bold leading-snug ${
                   isTurnActive ? 'text-[#1D140D]' : 'text-[#4A3828]'
                 }`}>
                 {proposal.reasonJa}
               </div>
+              {pill?.thinkingMode === 'piece_autonomy' &&
+                proposal.thinkingMode === 'piece_autonomy' &&
+                proposal.riskNoteJa && (
+                  <div className="text-[11px] font-bold text-[#0F766E] leading-snug">
+                    ※ {proposal.riskNoteJa}
+                  </div>
+                )}
               {proposal.altCandidateNoteJa && (
                 <div className="text-[11px] text-[#5C4430] leading-snug">
                   {proposal.altCandidateNoteJa}
@@ -14714,7 +14736,11 @@ export default function App() {
             </>
           ) : directive ? (
             <div className="text-[11px] text-[#4A3828] leading-snug">
-              {directive.summaryLabel}
+              {directive.proposalLabel ?? directive.summaryLabel}
+            </div>
+          ) : pill?.thinkingMode === 'holistic' ? (
+            <div className="text-[11px] font-bold text-[#4A3828] leading-snug">
+              方式：総合評価（盤面総合採点）
             </div>
           ) : (
             <div className="text-[11px] text-[#6B5440]">
