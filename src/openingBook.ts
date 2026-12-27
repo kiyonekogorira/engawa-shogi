@@ -5,6 +5,7 @@ import {
   Board,
   findCheckingSquares,
   getBoardValue,
+  getLegalMoves,
   isInCheck,
   isSquareAttackedBy,
   KING_SEE_SENTINEL,
@@ -685,6 +686,28 @@ function findOpponentDeepEdgePawnCol(board: Board, side: Side): number {
  * 3. A cheaper enemy piece threatens our major piece (`飛・角・龍・馬`) or `P/L/N` threatens `G/S`,
  *    or an active direct major-piece clash (`飛車先衝突・角衝突`) is occurring.
  */
+/**
+ * 相手の大駒（未成の角・飛車）が次の1手で自陣へ合法に成り込める（馬・龍になれる）
+ * 差し迫った戦術的脅威を検出する。
+ * 例：3局目 16手目 △３五角 → 次 △５七角成（馬作り＋飛車素抜き）の定跡盲点を防ぐ。
+ */
+function hasEnemyMajorPromotionThreat(state: ShogiState): boolean {
+  const side = state.turn;
+  const opp = oppositeSide(side);
+  const oppMoves = getLegalMoves(state.board, state.hands, opp);
+  for (const m of oppMoves) {
+    if (m.isDrop || !m.promote) continue;
+    if (m.pieceType !== 'B' && m.pieceType !== 'R') continue;
+    // 移動先に味方の利きがない（無防備に馬・龍を作られる）場合のみ定跡を解除。
+    // ※ 通常の角交換（例：▲７六歩△３四歩後の△８八角成）は自陣銀で守られており解除しない。
+    const defendedByUs = isSquareAttackedBy(state.board, m.toRow, m.toCol, side);
+    if (!defendedByUs) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function shouldExitOpeningBook(
   state: ShogiState,
   legalMoves: ShogiMove[],
@@ -693,6 +716,7 @@ export function shouldExitOpeningBook(
   if (isInCheck(state.board, side)) return true;
   if (hasUrgentTacticalCapture(state, legalMoves)) return true;
   if (hasEnemyApproachingOwnCamp(state.board, side)) return true;
+  if (hasEnemyMajorPromotionThreat(state)) return true;
   if (hasCheaperAttackerOnValuablePiece(state.board, side, false)) return true;
   return false;
 }
