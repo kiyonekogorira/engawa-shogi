@@ -22827,8 +22827,9 @@ function applyKingCommanderRootAutonomy(
       ? (equalBandOverride ?? PIECE_AUTONOMY_EQUAL_BAND)
       : NEAR_EQUAL_STYLE_GATE;
     const withinNearEqualGate =
-      bestNonMateSearchScore <= -MATE_SCORE_GUARD ||
-      bestNonMateSearchScore - rawBase <= equalGateCp;
+      !entry.isFailLow &&
+      (bestNonMateSearchScore <= -MATE_SCORE_GUARD ||
+        bestNonMateSearchScore - rawBase <= equalGateCp);
     // Near-equal score gate: never grant positive autonomy lift to moves beyond the equal band
     // from the top non-mate search move (negative anti-loop/zero-purpose penalties still run!).
     const effectiveAutoPref =
@@ -22864,6 +22865,7 @@ function applySoftPrefWithCombinedCap(
 ): void {
   if (bonus <= 0) return;
   if (
+    entry.isFailLow ||
     entry.rawSearchScore === undefined ||
     Math.abs(entry.rawSearchScore) > MATE_SCORE_GUARD ||
     entry.isSeeBlunder ||
@@ -22996,6 +22998,12 @@ function applyRootStyleAndAutonomyPipeline(
   const opp = oppositeSide(side);
   let scored = scoredInput;
 
+  const isUnverifiedFailLow = (e: RootScoredMove) =>
+    Boolean(e.isFailLow) &&
+    !e.isSeeBlunder &&
+    !e.sharedHisshi &&
+    !e.createdTsumero;
+
   // Pure, clamped style & positional tie-breakers ([-45, +45], strictly OUTSIDE persistent TT!)
   if (
     engineOpts.useEndgameSpecialty &&
@@ -23008,7 +23016,11 @@ function applyRootStyleAndAutonomyPipeline(
     const styleLimit = Math.min(scored.length, 20);
     for (let i = 0; i < styleLimit; i++) {
       const entry = scored[i];
-      if (Math.abs(entry.score) > MATE_SCORE_GUARD || entry.isSeeBlunder) {
+      if (
+        entry.isFailLow ||
+        Math.abs(entry.score) > MATE_SCORE_GUARD ||
+        entry.isSeeBlunder
+      ) {
         continue;
       }
       if (
@@ -23038,7 +23050,21 @@ function applyRootStyleAndAutonomyPipeline(
       entry.stylePrefDelta = styleDelta;
       entry.score = (entry.rawSearchScore ?? entry.score) + styleDelta;
     }
-    scored.sort((a, b) => b.score - a.score);
+    scored.sort((a, b) => {
+      if (
+        !a.isSeeBlunder &&
+        !b.isSeeBlunder &&
+        !a.sharedHisshi &&
+        !b.sharedHisshi &&
+        !a.createdTsumero &&
+        !b.createdTsumero
+      ) {
+        const failDiff =
+          (isUnverifiedFailLow(a) ? 1 : 0) - (isUnverifiedFailLow(b) ? 1 : 0);
+        if (failDiff !== 0) return failDiff;
+      }
+      return b.score - a.score;
+    });
   }
 
   const autonomyEqualBand =
@@ -23956,6 +23982,8 @@ export interface RootScoredMove {
   move: ShogiMove;
   score: number;
   rawSearchScore?: number;
+  /** ルート PVS 探索で alpha 以下（fail-low：上限値のみで真の敗着幅は未確定）だった手。 */
+  isFailLow?: boolean;
   stylePrefDelta?: number;
   autonomyPrefDelta?: number;
   softHeuristicDelta?: number;
@@ -26408,9 +26436,12 @@ function applyRootAntiBlunderAndVariety(
 
   scored.sort((a, b) => b.score - a.score);
 
-  // Apply safe tie-break jitter ONLY to non-blunder, non-mate moves (never alters mate survival ordering!)
+  // Apply safe tie-break jitter ONLY to non-blunder, non-mate, non-fail-low moves (never alters mate survival ordering!)
   const solidPool = scored.filter(
-    (item) => !item.isSeeBlunder && Math.abs(item.score) <= MATE_SCORE_GUARD,
+    (item) =>
+      !item.isSeeBlunder &&
+      !item.isFailLow &&
+      Math.abs(item.score) <= MATE_SCORE_GUARD,
   );
   const topScore = solidPool.length > 0 ? solidPool[0].score : 0;
   let bestBlunderScore = -Infinity;
@@ -26447,15 +26478,23 @@ function applyRootAntiBlunderAndVariety(
   // Unified score-descending sort (breaking exact ties in favor of non-blunder moves):
   // NEVER blindly demotes a forced Major-escape / least-bad survival trade below a catastrophic
   // non-flagged move that loses an entire Dragon/Rook or gets mated!
-  scored.sort(
-    (a, b) =>
-      b.score - a.score ||
-      (Boolean(a.isSeeBlunder) === Boolean(b.isSeeBlunder)
-        ? 0
-        : a.isSeeBlunder
-          ? 1
-          : -1),
-  );
+  scored.sort((a, b) => {
+    if (Boolean(a.isSeeBlunder) !== Boolean(b.isSeeBlunder)) {
+      return a.isSeeBlunder ? 1 : -1;
+    }
+    if (
+      !a.isSeeBlunder &&
+      !b.isSeeBlunder &&
+      !a.sharedHisshi &&
+      !b.sharedHisshi &&
+      !a.createdTsumero &&
+      !b.createdTsumero &&
+      Boolean(a.isFailLow) !== Boolean(b.isFailLow)
+    ) {
+      return a.isFailLow ? 1 : -1;
+    }
+    return b.score - a.score;
+  });
   return scored;
 }
 
@@ -28395,6 +28434,7 @@ export async function chooseAIMoveAsync(
           ctx.hashHi = childHash.hi;
 
           let score: number;
+          let isFailLow = false;
           if (depth === 1) {
             // Depth 1: exact score for ALL root candidates (zero alpha cutoff mixing)
             score = -enhancedAlphaBeta(
@@ -28433,6 +28473,9 @@ export async function chooseAIMoveAsync(
               moveKey,
               i === 0 || Boolean(ctx.exemptRootMoveKeys?.has(moveKey)),
             );
+            if (!ctx.aborted && i > 0 && score <= alpha) {
+              isFailLow = true;
+            }
           } else {
             // Root PVS null-window scout + full re-search on improvement
             score = -enhancedAlphaBeta(
@@ -28468,6 +28511,11 @@ export async function chooseAIMoveAsync(
                 moveKey,
                 true,
               );
+              if (!ctx.aborted && score <= alpha) {
+                isFailLow = true;
+              }
+            } else if (!ctx.aborted) {
+              isFailLow = true;
             }
           }
 
@@ -28513,7 +28561,7 @@ export async function chooseAIMoveAsync(
             }
           }
 
-          iterScored.push({move, score, pendingCheckBonus});
+          iterScored.push({move, score, pendingCheckBonus, isFailLow});
           if (depth >= 2 && score > alpha) {
             alpha = score;
           }
@@ -28539,7 +28587,15 @@ export async function chooseAIMoveAsync(
         const completedFullIteration =
           !ctx.aborted && iterScored.length === orderedCandidates.length;
         if (completedFullIteration || (depth === 1 && iterScored.length > 0)) {
-          iterScored.sort((a, b) => b.score - a.score);
+          iterScored.sort(
+            (a, b) =>
+              b.score - a.score ||
+              (Boolean(a.isFailLow) === Boolean(b.isFailLow)
+                ? 0
+                : a.isFailLow
+                  ? 1
+                  : -1),
+          );
           bestCompletedScored = iterScored;
           completedDepth = depth;
           rootTTBestKey = getDefenseMoveKey(iterScored[0].move);
@@ -29285,6 +29341,7 @@ export function chooseAIMove(
           ctx.hashHi = childHash.hi;
 
           let val: number;
+          let isFailLow = false;
           if (depth === 1) {
             val = -enhancedAlphaBeta(
               nb,
@@ -29322,6 +29379,9 @@ export function chooseAIMove(
               moveKey,
               i === 0 || Boolean(ctx.exemptRootMoveKeys?.has(moveKey)),
             );
+            if (!ctx.aborted && i > 0 && val <= alpha) {
+              isFailLow = true;
+            }
           } else {
             val = -enhancedAlphaBeta(
               nb,
@@ -29356,6 +29416,11 @@ export function chooseAIMove(
                 moveKey,
                 true,
               );
+              if (!ctx.aborted && val <= alpha) {
+                isFailLow = true;
+              }
+            } else if (!ctx.aborted) {
+              isFailLow = true;
             }
           }
           if (ctx.aborted) {
@@ -29395,12 +29460,20 @@ export function chooseAIMove(
               pendingCheckBonus = rootBiasW.rootCheckBonus;
             }
           }
-          iterScored.push({move, score: val, pendingCheckBonus});
+          iterScored.push({move, score: val, pendingCheckBonus, isFailLow});
           if (depth >= 2 && val > alpha) alpha = val;
         }
         // Strictly discard incomplete depth-D iterations!
         if (!ctx.aborted && iterScored.length === ordered.length) {
-          iterScored.sort((a, b) => b.score - a.score);
+          iterScored.sort(
+            (a, b) =>
+              b.score - a.score ||
+              (Boolean(a.isFailLow) === Boolean(b.isFailLow)
+                ? 0
+                : a.isFailLow
+                  ? 1
+                  : -1),
+          );
           scored = iterScored;
           completedDepth = depth;
           storeTT(
