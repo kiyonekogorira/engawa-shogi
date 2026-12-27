@@ -67,7 +67,6 @@ export {
   computeKingCommanderDirective,
   computeUnifiedKingCrisisStatus,
   detectImminentCampCrisis,
-  evaluateBoard,
   evaluateMaximPushEligibility,
   generateAutonomousPieceProposals,
   getMidTermPlanSnapshot,

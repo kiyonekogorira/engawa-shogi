@@ -10235,40 +10235,6 @@ export function evaluateKingCommanderSynergy(
 }
 
 
-/**
- * Shogi-specialized evaluation incorporating:
- * 1. Authentic Hand-Piece Retention (~1.06x-1.07x) + Endgame Hand Scaling & Relative King-Safety Trade Modulation
- * 2. SEE Hanging-Piece Penalty (浮き駒検出) & Supported-Piece Cohesion (紐付き)
- * 3. Coordinated Attack Scaling (連携した攻め・厚み vs. lone-piece charge suppression)
- * 4. King Enclosure / Castle (玉の囲い), Opponent-Hand Drop-Hole Awareness & Major Piece Activity (大駒の働き)
- * 5. AIStyle weighting smoothly blended with Dynamic Situational Offense/Defense Gear Shifting
- * 6. Optional King-Commander × Piece-Coordination Synergy (`玉司令・駒連携`) bounded inside [-380, +380]
- */
-export function evaluateBoard(
-  board: Board,
-  hands: Hands,
-  perspective: Side,
-  difficulty: Difficulty = 'master',
-  engineOpts: AIEngineOptions = DEFAULT_AI_ENGINE_OPTIONS,
-  sideToMove: Side = perspective,
-  situational?: SituationalContext,
-  moveCount = 40,
-  commanderDirective?: KingCommanderDirective | null,
-): number {
-  return evaluatePosition(
-    board,
-    hands,
-    perspective,
-    difficulty,
-    engineOpts,
-    sideToMove,
-    situational,
-    moveCount,
-    commanderDirective,
-  );
-}
-
-
 // ============================================================================
 // ENGINE 3 (HELPER 2): UNIFIED MOVE-PURPOSE & AUTONOMY EVALUATOR
 // (`共通4大目的・手筋・危機センサー・12手往復判定を統合した着手評価ヘルパー`)
