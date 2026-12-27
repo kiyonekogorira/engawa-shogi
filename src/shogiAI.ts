@@ -9192,30 +9192,13 @@ function buildFallbackAdoptedProposal(
  * 数値評価値ゼロの自然な日本語1行で生成する。
  */
 function buildAltCandidateNoteJa(
-  board: Board,
+  state: ShogiState,
   side: Side,
   chosenMove: ShogiMove,
   scored: RootScoredMove[],
   plan: PieceProposalPlan | null,
 ): string | undefined {
   const chosenKey = getDefenseMoveKey(chosenMove);
-  const toFullWidthFile = (c: number) =>
-    '９８７６５４３２１'[c] ?? String(9 - c);
-  const toKanjiRank = (r: number) =>
-    '一二三四五六七八九'[r] ?? String(r + 1);
-  const fmtJaMove = (mv: ShogiMove): string => {
-    const mark = side === 'SENTE' ? '▲' : '△';
-    const fromP =
-      !mv.isDrop && mv.fromRow !== undefined && mv.fromCol !== undefined
-        ? board[mv.fromRow]?.[mv.fromCol]
-        : null;
-    const glyph = pieceShortGlyph(
-      mv.pieceType,
-      Boolean(fromP?.promoted && !mv.promote),
-    );
-    const suffix = mv.isDrop ? '打' : mv.promote ? '成' : '';
-    return `${mark}${toFullWidthFile(mv.toCol)}${toKanjiRank(mv.toRow)}${glyph}${suffix}`;
-  };
 
   let picked: {entry: RootScoredMove; reason: string} | null = null;
   const scanLimit = Math.min(scored.length, 10);
@@ -9251,7 +9234,7 @@ function buildAltCandidateNoteJa(
     }
   }
   if (!picked) return undefined;
-  return `見送り：${fmtJaMove(picked.entry.move)}（${picked.reason}）`;
+  return `見送り：${formatKifuNotation(state, picked.entry.move, side)}（${picked.reason}）`;
 }
 
 function resolveAdoptedProposalForMove(
@@ -28887,7 +28870,7 @@ export async function chooseAIMoveAsync(
       THINKING_MODE_PROFILE[engineOpts.thinkingMode].showAltCandidateNote
     ) {
       const altNote = buildAltCandidateNoteJa(
-        state.board,
+        state,
         side,
         chosenMove,
         bestCompletedScored,
@@ -29698,7 +29681,7 @@ export function chooseAIMove(
       THINKING_MODE_PROFILE[engineOpts.thinkingMode].showAltCandidateNote
     ) {
       const altNote = buildAltCandidateNoteJa(
-        state.board,
+        state,
         side,
         chosenMove,
         scored,
