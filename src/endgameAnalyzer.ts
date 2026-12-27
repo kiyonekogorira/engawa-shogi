@@ -4381,7 +4381,7 @@ export function analyzeAttackAssist(
             preApplied: {board: item.nb, hands: item.nh},
           },
         );
-        const followUpLine = `①詰めろ → ②放置なら ${move2Label} まで1手詰`;
+        const followUpLine = `①詰めろ狙い → ②放置なら ${move2Label}（次1手詰の詰めろ）`;
         nitesukiCandidates.push({
           move: item.move,
           moveKey: item.moveKey,
