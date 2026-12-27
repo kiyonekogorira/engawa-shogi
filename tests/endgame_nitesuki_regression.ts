@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {buildResignDiagnosis} from '../src/resignDiagnosis';
 import {
   analyzeAttackAssist,
   analyzeEndgamePosition,
@@ -257,3 +258,48 @@ assert.equal(findNotation(sPromoted, 7, 5, 6, 4), '▲６四馬');
 assert.equal(findNotation(sPromoted, 5, 4, 5, 3), '▲５三と');
 
 console.log('PASS: 公式棋譜表記テスト（龍・馬・と／右・左・直・上・引・寄／後手反転）');
+
+// --- Test 4: resignDiagnosis の minor_loss チップ（大駒リード・互角トレード抑止） ---
+// 4a. 先手が飛車を1枚多く持つ（大駒リード）かつ金だけ1枚少ない → 「金損」を出さない
+const sMajorLead = makeState((b) => {
+  put(b, 5, 1, 'GOTE', 'K');
+  put(b, 5, 9, 'SENTE', 'K');
+  put(b, 2, 8, 'SENTE', 'R');
+  put(b, 4, 2, 'GOTE', 'G');
+});
+const dMajorLead = buildResignDiagnosis(sMajorLead, 'SENTE', 'hopeless_deficit');
+assert.ok(
+  !dMajorLead.chips.some((c) => c.id === 'minor_loss'),
+  '大駒リード時は minor_loss チップを出さないこと',
+);
+
+// 4b. 大駒同数・先手が金1枚少ない代わりに銀1枚多い（小駒合計枚数互角）→ 「金損」を出さない
+const sEvenTrade = makeState((b) => {
+  put(b, 5, 1, 'GOTE', 'K');
+  put(b, 5, 9, 'SENTE', 'K');
+  put(b, 6, 8, 'SENTE', 'S');
+  put(b, 4, 2, 'GOTE', 'G');
+});
+const dEvenTrade = buildResignDiagnosis(sEvenTrade, 'SENTE', 'hopeless_deficit');
+assert.ok(
+  !dEvenTrade.chips.some((c) => c.id === 'minor_loss'),
+  '小駒合計枚数が互角のトレード時は minor_loss チップを出さないこと',
+);
+
+// 4c. 大駒同数・後手だけ金1枚多い（明確な小駒損）→ 「金損」を出す
+const sRealMinorLoss = makeState((b) => {
+  put(b, 5, 1, 'GOTE', 'K');
+  put(b, 5, 9, 'SENTE', 'K');
+  put(b, 4, 2, 'GOTE', 'G');
+});
+const dRealMinorLoss = buildResignDiagnosis(
+  sRealMinorLoss,
+  'SENTE',
+  'hopeless_deficit',
+);
+assert.ok(
+  dRealMinorLoss.chips.some((c) => c.id === 'minor_loss' && c.label === '金損'),
+  '明確な金銀・桂香の枚数損時は minor_loss チップ（金損）を出すこと',
+);
+
+console.log('PASS: 投了診断 minor_loss チップ抑止テスト（大駒リード／互角トレード／実損）');

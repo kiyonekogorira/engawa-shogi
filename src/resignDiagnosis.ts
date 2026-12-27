@@ -386,19 +386,35 @@ export function buildResignDiagnosis(
   const hasEnemyHorseIn = infiltrated.horses.length > 0;
   const lostRook = ownCounts.totalR === 0 && oppCounts.totalR > 0;
   const lostBishop = ownCounts.totalB === 0 && oppCounts.totalB > 0;
-  const majorDeficit =
-    (oppCounts.totalR - ownCounts.totalR) +
-      (oppCounts.totalB - ownCounts.totalB) >
-    0;
+  const majorBalanceDiff =
+    oppCounts.totalR -
+    ownCounts.totalR +
+    (oppCounts.totalB - ownCounts.totalB);
+  const majorDeficit = majorBalanceDiff > 0;
   const oppHasDragon = oppCounts.boardDragons.length > 0;
   const oppHasHorse = oppCounts.boardHorses.length > 0;
   const kingExposed = ownGuards <= 1;
 
   // Minor piece loss comparison
+  // 大駒でリードしている場合や、小駒の合計枚数が互角（実質トレード）の場合は誤解を避けて「〜損」チップを抑える
+  const ownMinorTotal =
+    ownCounts.minorCounts.G +
+    ownCounts.minorCounts.S +
+    ownCounts.minorCounts.N +
+    ownCounts.minorCounts.L;
+  const oppMinorTotal =
+    oppCounts.minorCounts.G +
+    oppCounts.minorCounts.S +
+    oppCounts.minorCounts.N +
+    oppCounts.minorCounts.L;
+  const hasRealMinorDeficit =
+    majorBalanceDiff >= 0 && oppMinorTotal - ownMinorTotal >= 1;
   const minorLostLabels: string[] = [];
-  for (const mt of ['G', 'S', 'N', 'L'] as const) {
-    if (oppCounts.minorCounts[mt] - ownCounts.minorCounts[mt] >= 1) {
-      minorLostLabels.push(MINOR_LABELS[mt]);
+  if (hasRealMinorDeficit) {
+    for (const mt of ['G', 'S', 'N', 'L'] as const) {
+      if (oppCounts.minorCounts[mt] - ownCounts.minorCounts[mt] >= 1) {
+        minorLostLabels.push(MINOR_LABELS[mt]);
+      }
     }
   }
 
