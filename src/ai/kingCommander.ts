@@ -7467,13 +7467,6 @@ function updateMidTermPlanMemory(state: ShogiState, decision: AIDecision): void 
 }
 
 
-export function getMidTermPlanSnapshot(
-  side: Side,
-): Readonly<MidTermPlanMemory> | null {
-  return midTermPlanBySide[side];
-}
-
-
 /**
  * Resets all module-level AI history & resignation trackers cleanly on new game, rematch, or Undo.
  */

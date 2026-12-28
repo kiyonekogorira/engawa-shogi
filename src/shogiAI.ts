@@ -69,7 +69,6 @@ export {
   detectImminentCampCrisis,
   evaluateMaximPushEligibility,
   generateAutonomousPieceProposals,
-  getMidTermPlanSnapshot,
   resetAIResignCounters,
   resetKingCommanderHistory,
 } from './ai/kingCommander';
