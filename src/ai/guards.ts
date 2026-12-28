@@ -96,7 +96,6 @@ import {
   evaluateCheckEvasionBlunderThreat,
   evaluateDropTesuji,
   evaluateKingRingPressure,
-  evaluateOppositeSideDropRestraint,
   evaluatePosition,
   evaluateUnprovokedBottomPawnDropRestraint,
   findMatchingLegalMove,
@@ -110,9 +109,7 @@ import {
   hasFriendlyMajorSupport,
   hasVerifiedKingCrisisFromAnalysis,
   isCoordinatedAttackPiece,
-  isDeadLanceDropBehindFriendlyLance,
   isPromotedSmallPiece,
-  isTrappedCornerBishopDrop,
   majorGuardsKingVicinity,
   moveGivesDirectCheck,
   scoreMoveForOrdering,
@@ -3632,86 +3629,44 @@ function applyRootAntiBlunderAndVariety(
       }
     }
 
-    // Fix 3B — Unprovoked Bottom-Rank Pawn Drop Restraint (`脅威のない底歩打ち抑制`, e.g. △４一歩打)
-    // MINUS 2 — Suppress Aimless Opposite-Side Drops (`両玉から遠い逆サイドへの駒打ち抑制`)
-    let appliedDropRestraint = 0;
-    if (m.isDrop && !isTacticalException) {
-      const isBackRankPawnDrop =
-        m.pieceType === 'P' && m.toRow === (side === 'SENTE' ? 8 : 0);
-      if (isBackRankPawnDrop) {
-        const bottomPawnRestraint = evaluateUnprovokedBottomPawnDropRestraint(
-          state.board,
-          state.hands,
-          m,
-          side,
-          ownKing,
-          inCheckNow,
-          underDefensiveThreat,
-        );
-        if (bottomPawnRestraint < 0) {
-          appliedDropRestraint = bottomPawnRestraint;
-          entry.score += bottomPawnRestraint;
-        }
-      } else {
-        // Integrated for BOTH `holistic` and `king_commander` so pointless distant drops
-        // far from both Kings (e.g. `125. ▲８一金打` & `155. ▲１一飛打`) are penalized consistently.
-        appliedDropRestraint = evaluateOppositeSideDropRestraint(
-          state.board,
-          m,
-          side,
-          ownKing,
-          oppKing,
-          phase,
-          isTacticalException,
-          ownHasCampCrisis,
-        );
-        if (appliedDropRestraint < 0) {
-          entry.score += appliedDropRestraint;
-        }
-      }
-    }
-
-    // Fix 3: Structural penalty for dropping a LANCE directly behind a friendly LANCE (`59. ▲９九香打`)
+    // Phase 2: 逆サイド打ち・香後ろ香打ち・隅角打ちの抑制は eval.ts 側へ一本化済み（香裏香=0・隅角打=0維持）。
+    // 底歩打ち（evaluateUnprovokedBottomPawnDropRestraint）のみベンチで 1→4 増が確認されたためガードを維持する。
+    let suppressedByBottomPawn = false;
     if (
       m.isDrop &&
-      m.pieceType === 'L' &&
       !isTacticalException &&
-      !inCheckNow &&
-      isDeadLanceDropBehindFriendlyLance(state.board, m, side, ownKing, oppKing)
+      m.pieceType === 'P' &&
+      m.toRow === (side === 'SENTE' ? 8 : 0)
     ) {
-      entry.score -= 105;
-      appliedDropRestraint = Math.min(appliedDropRestraint, -105);
+      const bottomPawnRestraint = evaluateUnprovokedBottomPawnDropRestraint(
+        state.board,
+        state.hands,
+        m,
+        side,
+        ownKing,
+        inCheckNow,
+        underDefensiveThreat,
+      );
+      if (bottomPawnRestraint < 0) {
+        suppressedByBottomPawn = true;
+        entry.score += bottomPawnRestraint;
+      }
     }
-
-    // Group ①.5: Trapped corner Bishop drop penalty (`▲１九角打`)
     if (
       m.isDrop &&
-      m.pieceType === 'B' &&
+      see >= 0 &&
       !isTacticalException &&
-      !underDefensiveThreat &&
-      isTrappedCornerBishopDrop(state.board, m, side, ownKing, oppKing)
+      dropTesuji > 0 &&
+      !suppressedByBottomPawn
     ) {
-      entry.score -= 110;
-    } else if (m.isDrop && see >= 0 && !isTacticalException) {
-      if (dropTesuji > 0 && appliedDropRestraint === 0) {
-        // Compact tie-breaker clarity boost so authentic Shogi drop tesuji win close ties
-        const nearBoost = distOpp <= 2 ? biasW.dropNearKingMul : 1.0;
-        applySoftPrefWithCombinedCap(
-          entry,
-          Math.min(
-            Math.round(20 * nearBoost),
-            Math.round(dropTesuji * 0.14 * nearBoost),
-          ),
-        );
-      } else if (
-        !isCommanderThinkingMode(thinkingMode) &&
-        appliedDropRestraint === 0 &&
-        distOpp > 3 &&
-        distOwn > 3
-      ) {
-        // Gentle deterrence against completely aimless mid-board drops (`holistic` only)
-        entry.score -= 18;
-      }
+      const nearBoost = distOpp <= 2 ? biasW.dropNearKingMul : 1.0;
+      applySoftPrefWithCombinedCap(
+        entry,
+        Math.min(
+          Math.round(20 * nearBoost),
+          Math.round(dropTesuji * 0.14 * nearBoost),
+        ),
+      );
     }
 
     // Group ②.5a — Relative-Distance Promoted Major Anti-Detour Restraint
@@ -3848,15 +3803,8 @@ function applyRootAntiBlunderAndVariety(
           m.fromCol !== undefined &&
           evaluateStandingPieceVulnerability(state.board, m.fromRow, m.fromCol) >=
             MINOR_KL_HANG_THRESHOLD;
-        if (!rescuingHangingPiece) {
-          if (m.isDrop) {
-            // Only add mild detour nudge if drop wasn't already safety-exempt
-            if (appliedDropRestraint < 0) {
-              entry.score -= 20;
-            }
-          } else {
-            entry.score -= isMinorEdgeNibble ? 70 : 50;
-          }
+        if (!rescuingHangingPiece && !m.isDrop) {
+          entry.score -= isMinorEdgeNibble ? 70 : 50;
         }
       }
     }
