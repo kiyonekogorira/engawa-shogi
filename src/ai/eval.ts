@@ -59,8 +59,6 @@ import {
   countBishopActiveForwardTargets,
   evaluateEdgeBishopTrapWarning,
   evaluateKingCommanderSynergy,
-  evaluatePawnDropPurposePenalty,
-  evaluateSelfOpeningCampCrisisPenalty,
   findAlignedBreakthroughRook,
   findAnagumaCornerLanceCol,
   findBackingEnemyRookRow,
@@ -68,10 +66,6 @@ import {
   findSleepingInitialRook,
   getAnagumaKeystoneSquare,
   hasBackTwoRankKingCrisis,
-  hasGenuineBlockedLancePurpose,
-  hasGenuineEdgeKnightPurpose,
-  hasGenuineKnightDropPurpose,
-  hasGenuinePreciousDropPurpose,
   isCastledKing,
   isEdgeBishopForwardSelfBlocked,
   isInitialSquareBishop,
@@ -6949,26 +6943,9 @@ export function scoreMoveForOrdering(
       s -= 650;
     }
 
-    // Upgrade 3 Ordering: Demote zero-purpose edge Knight leaps (`△９三桂` / `▲１七桂`)
-    if (
-      move.pieceType === 'N' &&
-      !move.promote &&
-      !move.captured &&
-      commanderDirective.mode !== 'all_out' &&
-      (move.toCol === 0 || move.toCol === 8) &&
-      !hasGenuineEdgeKnightPurpose(
-        board,
-        move.toRow,
-        move.toCol,
-        side,
-        ownKing,
-        oppKing,
-        move.isDrop ? undefined : move.fromRow,
-        move.isDrop ? undefined : move.fromCol,
-      )
-    ) {
-      s -= 550;
-    }
+    // Phase 3: `king_commander` 固有の例外判定（端桂・貴重駒打・歩打目的・自開き・詰まり香）は
+    // ルート探索後の `evaluateMovePurposeAutonomy`（kingCommander.ts）へ一本化し、
+    // `scoreMoveForOrdering` では重複実行しない（探索の責務分離＋循環呼び出し縮小）。
 
     // Pruning ② Ordering: Demote dismantling castled-King keystone wall (`38. △７一銀`, `27. ▲４九銀`)
     if (
@@ -7054,101 +7031,7 @@ export function scoreMoveForOrdering(
       }
     }
 
-    // Fix 2 & Fix 4 Ordering: Demote zero-purpose precious, Knight & Pawn drops
-    if (move.isDrop) {
-      if (move.pieceType === 'N') {
-        if (!hasGenuineKnightDropPurpose(board, move, side, ownKing, oppKing)) {
-          s -= 1200;
-        }
-      } else if (
-        move.pieceType === 'G' ||
-        move.pieceType === 'S' ||
-        move.pieceType === 'L'
-      ) {
-        if (
-          !hasGenuinePreciousDropPurpose(
-            board,
-            move,
-            side,
-            ownKing,
-            oppKing,
-            kcOrdPhase,
-          )
-        ) {
-          s -= 1400;
-        }
-      } else if (move.pieceType === 'P') {
-        const defMapOrdP = analyzeOwnKingDefensiveMap(board, side, ownKing);
-        const pawnDropPenOrd = evaluatePawnDropPurposePenalty(
-          board,
-          null,
-          move,
-          side,
-          ownKing,
-          oppKing,
-          defMapOrdP,
-          commanderDirective.mode === 'defend',
-          false,
-        );
-        if (pawnDropPenOrd < 0) {
-          s += pawnDropPenOrd * 10;
-        }
-      }
-    }
-
-    // Engine 1 Ordering: Demote unified self-opening castle-head pawn pushes (`28. △２五歩` / `53. ▲８六歩` / `34. △７四歩`)
-    if (
-      !move.isDrop &&
-      move.pieceType === 'P' &&
-      !move.captured &&
-      !move.promote &&
-      commanderDirective.mode !== 'all_out'
-    ) {
-      const selfOpenOrdPen = evaluateSelfOpeningCampCrisisPenalty(
-        board,
-        null,
-        hands ?? null,
-        move,
-        side,
-        ownKing,
-        kcOrdPhase,
-        null,
-        false,
-      );
-      if (selfOpenOrdPen < 0) {
-        s += selfOpenOrdPen * 8;
-      }
-    }
-
-    // Demote zero-purpose blocked or opposite-flank lifted corner Lance advances
-    // (including when edge pawn is missing, unless serving Anaguma, Rook-file support, or tactical/crisis defense)
-    if (
-      !move.isDrop &&
-      !move.captured &&
-      move.pieceType === 'L' &&
-      !move.promote &&
-      (side === 'SENTE' ? move.toRow < 8 : move.toRow > 0) &&
-      ((move.toCol === 0 || move.toCol === 8)
-        ? isUnpurposefulCornerOrBlockedLance(
-            board,
-            move.toRow,
-            move.toCol,
-            side,
-            ownKing,
-            oppKing,
-          )
-        : hasBlockingOwnPawnAheadOnCol(board, move.toRow, move.toCol, side) &&
-          !hasGenuineBlockedLancePurpose(
-            board,
-            move.toRow,
-            move.toCol,
-            side,
-            ownKing,
-            oppKing,
-          ))
-    ) {
-      s -= 750;
-    }
+    // （貴重駒・桂・歩打ち目的／自開き／詰まり香の重複判定は Phase 3 で `kingCommander.ts` 側へ一本化）
   }
 
   if (

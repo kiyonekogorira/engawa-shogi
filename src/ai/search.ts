@@ -686,7 +686,7 @@ export function basicAlphaBeta(
         currentSide,
         ctx.situational,
         ctx.moveCount,
-        ctx.commanderDirective,
+        currentSide === ctx.perspective ? ctx.commanderDirective : null,
       );
     }
   }
@@ -700,7 +700,7 @@ export function basicAlphaBeta(
       currentSide,
       ctx.situational,
       ctx.moveCount,
-      ctx.commanderDirective,
+      currentSide === ctx.perspective ? ctx.commanderDirective : null,
     );
   }
 
@@ -735,7 +735,7 @@ export function basicAlphaBeta(
       ctx.engineOpts.tacticalBias,
       ctx.moveCount,
       null,
-      ctx.commanderDirective,
+      isPerspNode ? ctx.commanderDirective : null,
       hands,
       false,
       null,
