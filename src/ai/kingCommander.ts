@@ -10376,14 +10376,67 @@ export function countAdjacentKingGuardsSimple(
  *  5. King Safety, Anaguma Keystone & Calm Stability + Defender Desertion Prevention,
  *  6. Phase-Aligned Breakthrough / Endgame Convergence & Active Piece Engagement.
  */
-function evaluateMovePurposeAutonomy(
-  boardBefore: Board,
-  boardAfter: Board,
-  move: ShogiMove,
-  side: Side,
-  directive: KingCommanderDirective,
-  ctx: MovePurposeAutonomyContext,
-): {prefDelta: number; backtrackPen: number} {
+
+interface AutonomyEvalEnv {
+  boardBefore: Board;
+  boardAfter: Board;
+  move: ShogiMove;
+  side: Side;
+  directive: KingCommanderDirective;
+  ctx: MovePurposeAutonomyContext;
+  isAttackDirective: boolean;
+  isEndgamePurified: boolean;
+  isNyugyokuPath: boolean;
+  nyuLikelihood: number;
+  ownKingRelRowBefore: number;
+  preEntryNyugyoku: boolean;
+  tc0: number;
+  tc1: number;
+  focusR: number;
+  focusC: number;
+  onTargetCol: boolean;
+  toRel: number;
+  fromRel: number;
+  distOpp: number;
+  distFocus: number;
+  fromDistFocus: number;
+  givesCheck: boolean;
+  fromPieceBefore: Board[number][number];
+}
+
+
+/** §1: 12手往復・横揺れ・同マス反復の目的検証（挙動不変抽出） */
+function evalAutonomyBacktrackGate(env: AutonomyEvalEnv): {
+  delta: number;
+  zeroPurposeBacktrackPen: number;
+  returningToRecentSamePieceSq: boolean;
+} {
+  const {
+    boardBefore,
+    boardAfter,
+    move,
+    side,
+    directive,
+    ctx,
+    isAttackDirective,
+    isEndgamePurified,
+    isNyugyokuPath,
+    nyuLikelihood,
+    ownKingRelRowBefore,
+    preEntryNyugyoku,
+    tc0,
+    tc1,
+    focusR,
+    focusC,
+    onTargetCol,
+    toRel,
+    fromRel,
+    distOpp,
+    distFocus,
+    fromDistFocus,
+    givesCheck,
+    fromPieceBefore,
+  } = env;
   const {
     state,
     entry,
@@ -10392,7 +10445,6 @@ function evaluateMovePurposeAutonomy(
     opp,
     ownKing,
     oppKing,
-    isOwnKingEntered,
     nyuProgressBefore,
     hasVerifiedCrisis,
     inCheckNow,
@@ -10431,57 +10483,7 @@ function evaluateMovePurposeAutonomy(
     isPieceAutonomyMode,
     options,
   } = ctx;
-
-  const isAttackDirective =
-    directive.mode === 'breakthrough' || directive.mode === 'all_out';
-  const isEndgamePurified = directive.mode === 'all_out' || isOwnKingEntered;
-  const isNyugyokuPath = isOwnKingEntered && nyuProgressBefore.points >= 22;
-  const nyuLikelihood =
-    directive.factors?.nyugyokuLikelihood ??
-    computeContinuousNyugyokuLikelihood(nyuProgressBefore, ownKing, side);
-  const ownKingRelRowBefore = ownKing
-    ? side === 'SENTE'
-      ? ownKing[0]
-      : 8 - ownKing[0]
-    : 8;
-  const preEntryNyugyoku = !isOwnKingEntered && ownKingRelRowBefore === 3;
-  const tc0 = directive.targetCols[0] ?? 4;
-  const tc1 = directive.targetCols[1] ?? tc0;
-  const focusR = directive.focusSquare.row;
-  const focusC = directive.focusSquare.col;
-  const onTargetCol = move.toCol === tc0 || move.toCol === tc1;
-  const toRel = side === 'SENTE' ? move.toRow : 8 - move.toRow;
-  const fromRel =
-    !move.isDrop && move.fromRow !== undefined
-      ? side === 'SENTE'
-        ? move.fromRow
-        : 8 - move.fromRow
-      : 9;
-  const distOpp = oppKing
-    ? Math.max(
-        Math.abs(move.toRow - oppKing[0]),
-        Math.abs(move.toCol - oppKing[1]),
-      )
-    : 9;
-  const distFocus = Math.max(
-    Math.abs(move.toRow - focusR),
-    Math.abs(move.toCol - focusC),
-  );
-  const fromDistFocus =
-    !move.isDrop && move.fromRow !== undefined && move.fromCol !== undefined
-      ? Math.max(
-          Math.abs(move.fromRow - focusR),
-          Math.abs(move.fromCol - focusC),
-        )
-      : 9;
-  const givesCheck = isInCheck(boardAfter, opp);
-  const fromPieceBefore =
-    !move.isDrop && move.fromRow !== undefined && move.fromCol !== undefined
-      ? boardBefore[move.fromRow]?.[move.fromCol]
-      : null;
-
   let delta = 0;
-
   // --------------------------------------------------------------------------
   // 1. UNIFIED 12-PLY ALL-PIECE BACKTRACK PURPOSE GATE (Core Pillar 3)
   // --------------------------------------------------------------------------
@@ -10579,6 +10581,84 @@ function evaluateMovePurposeAutonomy(
     }
   }
 
+  return { delta, zeroPurposeBacktrackPen, returningToRecentSamePieceSq };
+}
+
+/** §2: 局面危機・飛車頭守り・自陣開きの抑制（挙動不変抽出） */
+function evalAutonomyCampCrisis(env: AutonomyEvalEnv, deltaIn: number): number {
+  const {
+    boardBefore,
+    boardAfter,
+    move,
+    side,
+    directive,
+    ctx,
+    isAttackDirective,
+    isEndgamePurified,
+    isNyugyokuPath,
+    nyuLikelihood,
+    ownKingRelRowBefore,
+    preEntryNyugyoku,
+    tc0,
+    tc1,
+    focusR,
+    focusC,
+    onTargetCol,
+    toRel,
+    fromRel,
+    distOpp,
+    distFocus,
+    fromDistFocus,
+    givesCheck,
+    fromPieceBefore,
+  } = env;
+  const {
+    state,
+    entry,
+    mKey,
+    handsAfter,
+    opp,
+    ownKing,
+    oppKing,
+    nyuProgressBefore,
+    hasVerifiedCrisis,
+    inCheckNow,
+    rootPhase,
+    see,
+    movedSeeLoss,
+    ownDefBefore,
+    crisisBefore,
+    activeRookStrikes,
+    inBackRankCrisisBefore,
+    adjGuardsBefore,
+    ownKingSafe,
+    castleBefore,
+    anagumaLanceCol,
+    isTuckedAnagumaBefore,
+    anagumaKeystoneBefore,
+    recentSideMoves,
+    hasRecentKingMovement,
+    beforeOppRing,
+    alignedRook,
+    sleepingInitialRook,
+    sleepingBishop,
+    openFileRooks,
+    intrudingMajorsBefore,
+    openEnemyRookColsDef,
+    closeEnemyInfiltratorsDef,
+    threatenedKingColsDef,
+    safeRookBreakCols,
+    infiltratedFollowThroughBonusByKey,
+    infiltratedBack2SilverSquares,
+    hasCloserKingDirectedMajorDrop,
+    proposalPlan,
+    bestNonRiskySearchScore,
+    riskTolerance,
+    tacticalBias,
+    isPieceAutonomyMode,
+    options,
+  } = ctx;
+  let delta = deltaIn;
   // --------------------------------------------------------------------------
   // 2. ENGINE 1: IMMINENT CAMP CRISIS, TEXTBOOK ROOK-HEAD DEFENSE & SELF-OPENING
   // --------------------------------------------------------------------------
@@ -10735,6 +10815,88 @@ function evaluateMovePurposeAutonomy(
 
   // Blocked-Lance penalty is scored once inside `evaluatePieceEffectiveWork` during search.
 
+  return delta;
+}
+
+/** §3: 全戦型共通の基本手筋評価（挙動不変抽出） */
+function evalAutonomyTextbookTesuji(
+  env: AutonomyEvalEnv,
+  deltaIn: number,
+  zeroPurposeBacktrackPen: number,
+): { delta: number; tesuji: UniversalTesujiResult } {
+  const {
+    boardBefore,
+    boardAfter,
+    move,
+    side,
+    directive,
+    ctx,
+    isAttackDirective,
+    isEndgamePurified,
+    isNyugyokuPath,
+    nyuLikelihood,
+    ownKingRelRowBefore,
+    preEntryNyugyoku,
+    tc0,
+    tc1,
+    focusR,
+    focusC,
+    onTargetCol,
+    toRel,
+    fromRel,
+    distOpp,
+    distFocus,
+    fromDistFocus,
+    givesCheck,
+    fromPieceBefore,
+  } = env;
+  const {
+    state,
+    entry,
+    mKey,
+    handsAfter,
+    opp,
+    ownKing,
+    oppKing,
+    nyuProgressBefore,
+    hasVerifiedCrisis,
+    inCheckNow,
+    rootPhase,
+    see,
+    movedSeeLoss,
+    ownDefBefore,
+    crisisBefore,
+    activeRookStrikes,
+    inBackRankCrisisBefore,
+    adjGuardsBefore,
+    ownKingSafe,
+    castleBefore,
+    anagumaLanceCol,
+    isTuckedAnagumaBefore,
+    anagumaKeystoneBefore,
+    recentSideMoves,
+    hasRecentKingMovement,
+    beforeOppRing,
+    alignedRook,
+    sleepingInitialRook,
+    sleepingBishop,
+    openFileRooks,
+    intrudingMajorsBefore,
+    openEnemyRookColsDef,
+    closeEnemyInfiltratorsDef,
+    threatenedKingColsDef,
+    safeRookBreakCols,
+    infiltratedFollowThroughBonusByKey,
+    infiltratedBack2SilverSquares,
+    hasCloserKingDirectedMajorDrop,
+    proposalPlan,
+    bestNonRiskySearchScore,
+    riskTolerance,
+    tacticalBias,
+    isPieceAutonomyMode,
+    options,
+  } = ctx;
+  let delta = deltaIn;
   // --------------------------------------------------------------------------
   // 3. ENGINE 2: UNIVERSAL TEXTBOOK FUNDAMENTAL TESUJI (`全戦型共通の攻守基本手筋`)
   //    (Audit Fix ③: Friendly Major slider-line obstruction is now evaluated directly
@@ -10756,6 +10918,89 @@ function evaluateMovePurposeAutonomy(
     delta += tesuji.bonus;
   }
 
+  return { delta, tesuji };
+}
+
+/** §4: 4目的の駒打ち検証と大駒打ち規律（挙動不変抽出） */
+function evalAutonomyDropPurpose(
+  env: AutonomyEvalEnv,
+  deltaIn: number,
+  zeroPurposeBacktrackPen: number,
+  tesuji: UniversalTesujiResult,
+): number {
+  const {
+    boardBefore,
+    boardAfter,
+    move,
+    side,
+    directive,
+    ctx,
+    isAttackDirective,
+    isEndgamePurified,
+    isNyugyokuPath,
+    nyuLikelihood,
+    ownKingRelRowBefore,
+    preEntryNyugyoku,
+    tc0,
+    tc1,
+    focusR,
+    focusC,
+    onTargetCol,
+    toRel,
+    fromRel,
+    distOpp,
+    distFocus,
+    fromDistFocus,
+    givesCheck,
+    fromPieceBefore,
+  } = env;
+  const {
+    state,
+    entry,
+    mKey,
+    handsAfter,
+    opp,
+    ownKing,
+    oppKing,
+    nyuProgressBefore,
+    hasVerifiedCrisis,
+    inCheckNow,
+    rootPhase,
+    see,
+    movedSeeLoss,
+    ownDefBefore,
+    crisisBefore,
+    activeRookStrikes,
+    inBackRankCrisisBefore,
+    adjGuardsBefore,
+    ownKingSafe,
+    castleBefore,
+    anagumaLanceCol,
+    isTuckedAnagumaBefore,
+    anagumaKeystoneBefore,
+    recentSideMoves,
+    hasRecentKingMovement,
+    beforeOppRing,
+    alignedRook,
+    sleepingInitialRook,
+    sleepingBishop,
+    openFileRooks,
+    intrudingMajorsBefore,
+    openEnemyRookColsDef,
+    closeEnemyInfiltratorsDef,
+    threatenedKingColsDef,
+    safeRookBreakCols,
+    infiltratedFollowThroughBonusByKey,
+    infiltratedBack2SilverSquares,
+    hasCloserKingDirectedMajorDrop,
+    proposalPlan,
+    bestNonRiskySearchScore,
+    riskTolerance,
+    tacticalBias,
+    isPieceAutonomyMode,
+    options,
+  } = ctx;
+  let delta = deltaIn;
   // --------------------------------------------------------------------------
   // 4. UNIFIED 4-PURPOSE DROP VERIFICATION (respecting Engine 2 textbook tesuji & Path B Nyugyoku!)
   // --------------------------------------------------------------------------
@@ -11011,6 +11256,90 @@ function evaluateMovePurposeAutonomy(
     }
   }
 
+  return delta;
+}
+
+/** §5: 玉安全・囲い要石・守り離脱の評価（挙動不変抽出） */
+function evalAutonomyKingSafety(
+  env: AutonomyEvalEnv,
+  deltaIn: number,
+  zeroPurposeBacktrackPen: number,
+  returningToRecentSamePieceSq: boolean,
+  tesuji: UniversalTesujiResult,
+): number {
+  const {
+    boardBefore,
+    boardAfter,
+    move,
+    side,
+    directive,
+    ctx,
+    isAttackDirective,
+    isEndgamePurified,
+    isNyugyokuPath,
+    nyuLikelihood,
+    ownKingRelRowBefore,
+    preEntryNyugyoku,
+    tc0,
+    tc1,
+    focusR,
+    focusC,
+    onTargetCol,
+    toRel,
+    fromRel,
+    distOpp,
+    distFocus,
+    fromDistFocus,
+    givesCheck,
+    fromPieceBefore,
+  } = env;
+  const {
+    state,
+    entry,
+    mKey,
+    handsAfter,
+    opp,
+    ownKing,
+    oppKing,
+    nyuProgressBefore,
+    hasVerifiedCrisis,
+    inCheckNow,
+    rootPhase,
+    see,
+    movedSeeLoss,
+    ownDefBefore,
+    crisisBefore,
+    activeRookStrikes,
+    inBackRankCrisisBefore,
+    adjGuardsBefore,
+    ownKingSafe,
+    castleBefore,
+    anagumaLanceCol,
+    isTuckedAnagumaBefore,
+    anagumaKeystoneBefore,
+    recentSideMoves,
+    hasRecentKingMovement,
+    beforeOppRing,
+    alignedRook,
+    sleepingInitialRook,
+    sleepingBishop,
+    openFileRooks,
+    intrudingMajorsBefore,
+    openEnemyRookColsDef,
+    closeEnemyInfiltratorsDef,
+    threatenedKingColsDef,
+    safeRookBreakCols,
+    infiltratedFollowThroughBonusByKey,
+    infiltratedBack2SilverSquares,
+    hasCloserKingDirectedMajorDrop,
+    proposalPlan,
+    bestNonRiskySearchScore,
+    riskTolerance,
+    tacticalBias,
+    isPieceAutonomyMode,
+    options,
+  } = ctx;
+  let delta = deltaIn;
   // --------------------------------------------------------------------------
   // 5. KING SAFETY, UNIVERSAL CASTLE-KEYSTONE PRESERVATION & DEFENDER DESERTION
   // --------------------------------------------------------------------------
@@ -11560,6 +11889,88 @@ function evaluateMovePurposeAutonomy(
     }
   }
 
+  return delta;
+}
+
+/** §6: 突破・終盤収束・駒参加の評価（挙動不変抽出） */
+function evalAutonomyEndgameEngagement(
+  env: AutonomyEvalEnv,
+  deltaIn: number,
+  zeroPurposeBacktrackPen: number,
+): number {
+  const {
+    boardBefore,
+    boardAfter,
+    move,
+    side,
+    directive,
+    ctx,
+    isAttackDirective,
+    isEndgamePurified,
+    isNyugyokuPath,
+    nyuLikelihood,
+    ownKingRelRowBefore,
+    preEntryNyugyoku,
+    tc0,
+    tc1,
+    focusR,
+    focusC,
+    onTargetCol,
+    toRel,
+    fromRel,
+    distOpp,
+    distFocus,
+    fromDistFocus,
+    givesCheck,
+    fromPieceBefore,
+  } = env;
+  const {
+    state,
+    entry,
+    mKey,
+    handsAfter,
+    opp,
+    ownKing,
+    oppKing,
+    nyuProgressBefore,
+    hasVerifiedCrisis,
+    inCheckNow,
+    rootPhase,
+    see,
+    movedSeeLoss,
+    ownDefBefore,
+    crisisBefore,
+    activeRookStrikes,
+    inBackRankCrisisBefore,
+    adjGuardsBefore,
+    ownKingSafe,
+    castleBefore,
+    anagumaLanceCol,
+    isTuckedAnagumaBefore,
+    anagumaKeystoneBefore,
+    recentSideMoves,
+    hasRecentKingMovement,
+    beforeOppRing,
+    alignedRook,
+    sleepingInitialRook,
+    sleepingBishop,
+    openFileRooks,
+    intrudingMajorsBefore,
+    openEnemyRookColsDef,
+    closeEnemyInfiltratorsDef,
+    threatenedKingColsDef,
+    safeRookBreakCols,
+    infiltratedFollowThroughBonusByKey,
+    infiltratedBack2SilverSquares,
+    hasCloserKingDirectedMajorDrop,
+    proposalPlan,
+    bestNonRiskySearchScore,
+    riskTolerance,
+    tacticalBias,
+    isPieceAutonomyMode,
+    options,
+  } = ctx;
+  let delta = deltaIn;
   // --------------------------------------------------------------------------
   // 6. PHASE-ALIGNED BREAKTHROUGH / ENDGAME CONVERGENCE & PIECE ENGAGEMENT
   //    (No duplicate static penalties for edge-Knight or self-blocked edge-Bishop!)
@@ -12634,6 +13045,168 @@ function evaluateMovePurposeAutonomy(
   ) {
     delta += Math.round(18 * nyuLikelihood);
   }
+  return delta;
+}
+
+function evaluateMovePurposeAutonomy(
+  boardBefore: Board,
+  boardAfter: Board,
+  move: ShogiMove,
+  side: Side,
+  directive: KingCommanderDirective,
+  ctx: MovePurposeAutonomyContext,
+): {prefDelta: number; backtrackPen: number} {
+  const {
+    state,
+    entry,
+    mKey,
+    handsAfter,
+    opp,
+    ownKing,
+    oppKing,
+    isOwnKingEntered,
+    nyuProgressBefore,
+    hasVerifiedCrisis,
+    inCheckNow,
+    rootPhase,
+    see,
+    movedSeeLoss,
+    ownDefBefore,
+    crisisBefore,
+    activeRookStrikes,
+    inBackRankCrisisBefore,
+    adjGuardsBefore,
+    ownKingSafe,
+    castleBefore,
+    anagumaLanceCol,
+    isTuckedAnagumaBefore,
+    anagumaKeystoneBefore,
+    recentSideMoves,
+    hasRecentKingMovement,
+    beforeOppRing,
+    alignedRook,
+    sleepingInitialRook,
+    sleepingBishop,
+    openFileRooks,
+    intrudingMajorsBefore,
+    openEnemyRookColsDef,
+    closeEnemyInfiltratorsDef,
+    threatenedKingColsDef,
+    safeRookBreakCols,
+    infiltratedFollowThroughBonusByKey,
+    infiltratedBack2SilverSquares,
+    hasCloserKingDirectedMajorDrop,
+    proposalPlan,
+    bestNonRiskySearchScore,
+    riskTolerance,
+    tacticalBias,
+    isPieceAutonomyMode,
+    options,
+  } = ctx;
+
+  const isAttackDirective =
+    directive.mode === 'breakthrough' || directive.mode === 'all_out';
+  const isEndgamePurified = directive.mode === 'all_out' || isOwnKingEntered;
+  const isNyugyokuPath = isOwnKingEntered && nyuProgressBefore.points >= 22;
+  const nyuLikelihood =
+    directive.factors?.nyugyokuLikelihood ??
+    computeContinuousNyugyokuLikelihood(nyuProgressBefore, ownKing, side);
+  const ownKingRelRowBefore = ownKing
+    ? side === 'SENTE'
+      ? ownKing[0]
+      : 8 - ownKing[0]
+    : 8;
+  const preEntryNyugyoku = !isOwnKingEntered && ownKingRelRowBefore === 3;
+  const tc0 = directive.targetCols[0] ?? 4;
+  const tc1 = directive.targetCols[1] ?? tc0;
+  const focusR = directive.focusSquare.row;
+  const focusC = directive.focusSquare.col;
+  const onTargetCol = move.toCol === tc0 || move.toCol === tc1;
+  const toRel = side === 'SENTE' ? move.toRow : 8 - move.toRow;
+  const fromRel =
+    !move.isDrop && move.fromRow !== undefined
+      ? side === 'SENTE'
+        ? move.fromRow
+        : 8 - move.fromRow
+      : 9;
+  const distOpp = oppKing
+    ? Math.max(
+        Math.abs(move.toRow - oppKing[0]),
+        Math.abs(move.toCol - oppKing[1]),
+      )
+    : 9;
+  const distFocus = Math.max(
+    Math.abs(move.toRow - focusR),
+    Math.abs(move.toCol - focusC),
+  );
+  const fromDistFocus =
+    !move.isDrop && move.fromRow !== undefined && move.fromCol !== undefined
+      ? Math.max(
+          Math.abs(move.fromRow - focusR),
+          Math.abs(move.fromCol - focusC),
+        )
+      : 9;
+  const givesCheck = isInCheck(boardAfter, opp);
+  const fromPieceBefore =
+    !move.isDrop && move.fromRow !== undefined && move.fromCol !== undefined
+      ? boardBefore[move.fromRow]?.[move.fromCol]
+      : null;
+
+
+  const env: AutonomyEvalEnv = {
+    boardBefore,
+    boardAfter,
+    move,
+    side,
+    directive,
+    ctx,
+    isAttackDirective,
+    isEndgamePurified,
+    isNyugyokuPath,
+    nyuLikelihood,
+    ownKingRelRowBefore,
+    preEntryNyugyoku,
+    tc0,
+    tc1,
+    focusR,
+    focusC,
+    onTargetCol,
+    toRel,
+    fromRel,
+    distOpp,
+    distFocus,
+    fromDistFocus,
+    givesCheck,
+    fromPieceBefore,
+  };
+
+  // 1. 12手往復・横揺れ抑制
+  const s1 = evalAutonomyBacktrackGate(env);
+  let delta = s1.delta;
+  const zeroPurposeBacktrackPen = s1.zeroPurposeBacktrackPen;
+
+  // 2. 局面危機・飛車頭守り・自開き
+  delta = evalAutonomyCampCrisis(env, delta);
+
+  // 3. 全戦型共通の基本手筋
+  const s3 = evalAutonomyTextbookTesuji(env, delta, zeroPurposeBacktrackPen);
+  delta = s3.delta;
+
+  // 4. 4目的駒打ち検証・大駒打ち規律
+  delta = evalAutonomyDropPurpose(env, delta, zeroPurposeBacktrackPen, s3.tesuji);
+
+  // 5. 玉安全・囲い要石・守り離脱
+  delta = evalAutonomyKingSafety(
+    env,
+    delta,
+    zeroPurposeBacktrackPen,
+    s1.returningToRecentSamePieceSq,
+    s3.tesuji,
+  );
+
+  // 6. 突破・終盤収束・駒参加
+  delta = evalAutonomyEndgameEngagement(env, delta, zeroPurposeBacktrackPen);
+
 
   // P1 #1: Separate pure `king_commander` autonomy preference (`[-55, +55]`) from
   // explicit anti-loop backtrack penalties (`-105/-125`) so the combined preference cap
