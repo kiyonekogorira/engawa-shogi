@@ -4131,7 +4131,7 @@ function getDefenseAssistStatusMeta(da: DefenseAssistResult): {
     };
   }
   return {
-    statusLabel: '被詰めろ（受けが必要）',
+    statusLabel: '相手の詰めろ（受けが必要）',
     subtitle: plies ? `放置すると次で${plies}手詰` : '放置すると次で詰み',
     badgeClass: 'bg-[#B45309] text-[#FFFBEB] border-[#FCD34D]',
   };
@@ -15011,7 +15011,7 @@ export default function App() {
                 ) : playerInTsumero || playerCheckEscape ? (
                   <>
                     {formatSideMark(humanSide)} 守：
-                    {playerCheckEscape ? '王手' : '被詰めろ'}
+                    {playerCheckEscape ? '王手' : '相手の詰めろ'}
                   </>
                 ) : oppInTsumero || oppCheckEscape ? (
                   <>

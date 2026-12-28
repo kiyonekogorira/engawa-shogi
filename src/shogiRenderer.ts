@@ -2964,7 +2964,7 @@ export function formatDefenseRowInfo(
     case 'hisshi':
       return {text: '必至（受けなし）', hpSegments: 1};
     case 'tsumero':
-      return {text: '被詰めろ（放置で詰み）', hpSegments: 2};
+      return {text: '相手の詰めろ（放置で詰み）', hpSegments: 2};
     case 'check':
       return {text: '王手（受け必要）', hpSegments: 2};
     case 'hisshi_chance':

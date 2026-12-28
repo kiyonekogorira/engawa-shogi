@@ -771,7 +771,7 @@ function VisualGuideTab() {
     {
       attack: '詰めろ中',
       attackBadge: 'bg-emerald-100 text-emerald-950 border-emerald-500',
-      defense: '被詰めろ（放置で詰み）',
+      defense: '相手の詰めろ（放置で詰み）',
       defenseBadge: 'bg-orange-100 text-orange-950 border-orange-500',
       hp: '2/5',
     },

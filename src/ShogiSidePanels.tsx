@@ -1315,7 +1315,7 @@ export function DefenseAssistIdleCard({
       data-defense-idle-side={position}
       data-assist-mode={assistMode}
       className="flex-1 min-h-0 flex flex-col overflow-hidden rounded-xl border border-[#5A3F26]/85 bg-[#2B2017] text-[#D8C7A8] shadow-inner">
-      <div className="shrink-0 px-2.5 py-1.5 border-b border-[#4A3625]/80 bg-[#231A12]/80 flex items-center justify-between gap-1">
+      <div className="shrink-0 px-2.5 py-1.5 border-b border-[#4A3625]/80 bg-[#231A12]/80 flex flex-wrap items-center justify-between gap-x-1.5 gap-y-0.5">
         <div className="flex items-center gap-1 min-w-0">
           {assistMode === 'defense' ? (
             <Shield size={13} className="text-[#D8C7A8] shrink-0" />
@@ -1323,7 +1323,7 @@ export function DefenseAssistIdleCard({
             <Sparkles size={13} className="text-[#E5C27D] shrink-0" />
           )}
           <span
-            className="text-xs font-extrabold text-[#F3E6CC] truncate"
+            className="text-xs font-extrabold text-[#F3E6CC] leading-snug whitespace-nowrap"
             style={{fontFamily: THEME.fontSerif}}>
             {headerTitle}
           </span>
