@@ -4264,9 +4264,13 @@ export function evaluatePosition(
         const isKcSelfRook =
           isSelf && isCommanderThinkingMode(engineOpts.thinkingMode);
 
-        // Fix 1: Persistent Closed-File Edge-Rook Penalty (`holistic` / opponent; consolidated in `evaluatePieceEffectiveWork` for `king_commander`)
+        // Fix 1: Persistent Closed-File Edge-Rook Penalty (`holistic` / `piece_autonomy` / opponent;
+        // consolidated in `evaluatePieceEffectiveWork` ONLY when `useClassicSynergy` is active = `king_commander`)
+        const skipClosedEdgeRookPen =
+          isSelf &&
+          THINKING_MODE_PROFILE[engineOpts.thinkingMode].useClassicSynergy;
         if (
-          !isKcSelfRook &&
+          !skipClosedEdgeRookPen &&
           !p.promoted &&
           (c === 0 || c === 8) &&
           endgameFactor < 0.85 &&
