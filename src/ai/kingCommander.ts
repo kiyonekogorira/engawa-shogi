@@ -10939,17 +10939,7 @@ function evaluateMovePurposeAutonomy(
     }
   }
 
-  // Group ①.5: Trapped corner Bishop drop penalty (`▲１九角打`)
-  if (
-    move.isDrop &&
-    move.pieceType === 'B' &&
-    !entry.createdTsumero &&
-    !givesCheck &&
-    entry.score < 12000 &&
-    isTrappedCornerBishopDrop(boardBefore, move, side, ownKing, oppKing)
-  ) {
-    delta -= 110;
-  }
+  // （Phase B: Group ①.5 隅角打ペナルティは eval.ts 側へ一本化済み・10局実測で1回/師範0回）
 
   // Upgrade 2B: Distant Major-Drop (`飛車・角打ち`) Discipline (`60. △７九角打` vs `60. △３九角打`)
   if (
@@ -12139,9 +12129,7 @@ function evaluateMovePurposeAutonomy(
         FREE_PAWN_SEE_THRESHOLD;
 
     // Pruning ③a + Axiom 1 (`終盤は駒の損得より速度・龍馬を相手玉から離して小駒を拾うな`):
-    // Penalize non-defensive, non-forcing Major retreats (`PROMOTED_ROOK` / `PROMOTED_BISHOP` / `ROOK`)
-    // strictly farther from `enemyKing` — explicitly INCLUDING flying away (`distAfter >= 4 && distAfter > distBefore + 1`)
-    // just to grab a low-value `PAWN` / `LANCE` (`capturedVal <= 350`, e.g. `151. ▲９四龍王`)!
+    // Phase B アブレーションで `他2→他4`・`100.0→106.5手` と決着が鈍化したため維持。
     if (
       !move.isDrop &&
       move.fromRow !== undefined &&
@@ -12173,9 +12161,6 @@ function evaluateMovePurposeAutonomy(
             !isCrisisPromotedSmallDetour &&
             capturedMajVal >= getBoardValue('S', false),
         );
-        // Group ②.5a: Relative-distance anti-detouring — penalize Dragons/Horses/Rooks
-        // pulling strictly farther away from enemyKing (`distOpp > distBeforeMaj && distOpp >= 3`)
-        // to nibble a low-value P/L/N pawn/lance/knight (or a promoted small piece during verified crisis)!
         const isDistantLowValuePickup = Boolean(
           move.captured &&
             (capturedMajVal <= getBoardValue('N', false) ||
@@ -12218,7 +12203,6 @@ function evaluateMovePurposeAutonomy(
         );
         if (!capturesHighValueMaj && !defendsOwnKingMaj && !advancesNyugyokuGoal) {
           if (isDistantLowValuePickup) {
-            // Decisive Axiom 1 speed penalty (-85 to -105) so Dragons & Horses stay locked within dist <= 3 of enemyKing!
             delta -=
               85 + Math.min(2, Math.max(0, distOpp - distBeforeMaj - 2)) * 10;
           } else if (ringAfterMaj <= ringBeforeMaj) {
