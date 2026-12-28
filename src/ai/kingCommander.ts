@@ -3798,95 +3798,107 @@ function hasBlockedEnemyRookOnEdgeFile(
 }
 
 
-export function hasGenuineBlockedLancePurpose(
+/** 香移動の目的判定 Purpose 1: 自玉の隅潜り・穴熊囲い（挙動不変抽出） */
+function hasBlockedLanceCornerTuckPurpose(
   board: Board,
   r: number,
   c: number,
   side: Side,
+  opp: Side,
+  backRow: number,
+  forwardDir: number,
+  relRow: number,
   ownKing: [number, number] | null,
-  oppKing: [number, number] | null,
-  allowAnagumaTactic = false,
+  allowAnagumaTactic: boolean,
 ): boolean {
-  const opp = oppositeSide(side);
-  const backRow = side === 'SENTE' ? 8 : 0;
-  const forwardDir = side === 'SENTE' ? -1 : 1;
-  const relRow = side === 'SENTE' ? r : 8 - r;
-  const isOppositeFlank =
-    ownKing !== null && Math.abs(ownKing[1] - c) >= 3;
-  const blockedEnemyRookAhead =
-    (c === 0 || c === 8) && hasBlockedEnemyRookOnEdgeFile(board, r, c, side);
-
   // Purpose 1: Own King genuinely tucking into that corner (`自玉の潜り・穴熊囲い` — e.g. △１二香 with ２二玉/１一玉)
   // Fix 2.3 & P2 #9: Neither `colDiff === 2` nor `colDiff === 1` (e.g. Mino `２八玉`) alone may
   // exempt useless corner-lance moves (`１八香` / `９八香`) without an Anaguma Gold/Silver shell or tactic!
   if (
-    ownKing !== null &&
-    (c === 0 || c === 8) &&
-    Math.abs(ownKing[1] - c) <= 2 &&
-    relRow === 7
+    ownKing === null ||
+    (c !== 0 && c !== 8) ||
+    Math.abs(ownKing[1] - c) > 2 ||
+    relRow !== 7
   ) {
-    const ownKingRel = side === 'SENTE' ? ownKing[0] : 8 - ownKing[0];
-    const cornerOcc = board[backRow][c];
-    const cornerBlockedByOwnNonKing = Boolean(
-      cornerOcc && cornerOcc.side === side && cornerOcc.type !== 'K',
+    return false;
+  }
+  const ownKingRel = side === 'SENTE' ? ownKing[0] : 8 - ownKing[0];
+  const cornerOcc = board[backRow][c];
+  const cornerBlockedByOwnNonKing = Boolean(
+    cornerOcc && cornerOcc.side === side && cornerOcc.type !== 'K',
+  );
+  const cornerUnderAttack = isSquareAttackedBy(board, backRow, c, opp);
+  if (ownKingRel < 7 || cornerBlockedByOwnNonKing) {
+    return false;
+  }
+  const colDiff = Math.abs(ownKing[1] - c);
+  if (colDiff === 0) {
+    return true; // King already tucked inside this corner!
+  }
+  if (colDiff === 1 && !cornerUnderAttack) {
+    const adjCol = ownKing[1];
+    const hasCornerAnagumaShell =
+      allowAnagumaTactic ||
+      Boolean(
+        (inBounds(backRow, adjCol) &&
+          board[backRow][adjCol]?.side === side &&
+          (board[backRow][adjCol]?.type === 'G' ||
+            board[backRow][adjCol]?.type === 'S')) ||
+          (inBounds(r, adjCol) &&
+            board[r][adjCol]?.side === side &&
+            (board[r][adjCol]?.type === 'G' ||
+              board[r][adjCol]?.type === 'S')),
+      );
+    if (hasCornerAnagumaShell) {
+      return true;
+    }
+  }
+  if (colDiff === 2 && !cornerUnderAttack) {
+    // Require completely open tuck lane (`!backWalled && !lanceWalled`, e.g. NOT blocked by `２二角`)
+    // AND real Anaguma sheltering support (or explicit Anaguma tactic).
+    const midCol = (c + ownKing[1]) >> 1;
+    const midBack = board[backRow][midCol];
+    const midLance = board[r][midCol];
+    const backWalled = Boolean(
+      midBack && midBack.side === side && midBack.type !== 'K',
     );
-    const cornerUnderAttack = isSquareAttackedBy(board, backRow, c, opp);
-    if (ownKingRel >= 7 && !cornerBlockedByOwnNonKing) {
-      const colDiff = Math.abs(ownKing[1] - c);
-      if (colDiff === 0) {
-        return true; // King already tucked inside this corner!
-      }
-      if (colDiff === 1 && !cornerUnderAttack) {
-        const adjCol = ownKing[1];
-        const hasCornerAnagumaShell =
-          allowAnagumaTactic ||
-          Boolean(
-            (inBounds(backRow, adjCol) &&
-              board[backRow][adjCol]?.side === side &&
-              (board[backRow][adjCol]?.type === 'G' ||
-                board[backRow][adjCol]?.type === 'S')) ||
-              (inBounds(r, adjCol) &&
-                board[r][adjCol]?.side === side &&
-                (board[r][adjCol]?.type === 'G' ||
-                  board[r][adjCol]?.type === 'S')),
-          );
-        if (hasCornerAnagumaShell) {
-          return true;
-        }
-      }
-      if (colDiff === 2 && !cornerUnderAttack) {
-        // Require completely open tuck lane (`!backWalled && !lanceWalled`, e.g. NOT blocked by `２二角`)
-        // AND real Anaguma sheltering support (or explicit Anaguma tactic).
-        const midCol = (c + ownKing[1]) >> 1;
-        const midBack = board[backRow][midCol];
-        const midLance = board[r][midCol];
-        const backWalled = Boolean(
-          midBack && midBack.side === side && midBack.type !== 'K',
-        );
-        const lanceWalled = Boolean(
-          midLance && midLance.side === side && midLance.type !== 'K',
-        );
-        if (!backWalled && !lanceWalled) {
-          let hasCornerShellSupport = allowAnagumaTactic;
-          for (let dr = -1; dr <= 1 && !hasCornerShellSupport; dr++) {
-            const rr = backRow + dr * forwardDir;
-            if (!inBounds(rr, 0)) continue;
-            for (const sc of [c, midCol]) {
-              const sp = board[rr]?.[sc];
-              if (sp && sp.side === side && (sp.type === 'G' || sp.type === 'S')) {
-                hasCornerShellSupport = true;
-                break;
-              }
-            }
-          }
-          if (hasCornerShellSupport) {
-            return true;
+    const lanceWalled = Boolean(
+      midLance && midLance.side === side && midLance.type !== 'K',
+    );
+    if (!backWalled && !lanceWalled) {
+      let hasCornerShellSupport = allowAnagumaTactic;
+      for (let dr = -1; dr <= 1 && !hasCornerShellSupport; dr++) {
+        const rr = backRow + dr * forwardDir;
+        if (!inBounds(rr, 0)) continue;
+        for (const sc of [c, midCol]) {
+          const sp = board[rr]?.[sc];
+          if (sp && sp.side === side && (sp.type === 'G' || sp.type === 'S')) {
+            hasCornerShellSupport = true;
+            break;
           }
         }
+      }
+      if (hasCornerShellSupport) {
+        return true;
       }
     }
   }
+  return false;
+}
 
+/** 香移動の目的判定 Purpose 2 & 2b: 連携端攻め・同筋味方飛龍の後方支援（挙動不変抽出） */
+function hasBlockedLanceEdgeAttackPurpose(
+  board: Board,
+  r: number,
+  c: number,
+  side: Side,
+  opp: Side,
+  forwardDir: number,
+  relRow: number,
+  isOppositeFlank: boolean,
+  blockedEnemyRookAhead: boolean,
+  oppKing: [number, number] | null,
+): boolean {
   // Purpose 2: Coordinated edge attack aligned with enemy King & ACTIVE attacking Rook
   // Fix 2.2 + Loophole 1 fix: Do NOT treat a stagnant friendly edge pawn stopped at rank 5
   // (`▲１五歩` / `▲９五歩` etc.) as an active breakthrough warranting an edge-lance advance!
@@ -4000,36 +4012,63 @@ export function hasGenuineBlockedLancePurpose(
       return true;
     }
   }
+  return false;
+}
 
+/** 香移動の目的判定 Purpose 3: 危機にある飛車の退路確保（挙動不変抽出） */
+function hasBlockedLanceRookEscapePurpose(
+  board: Board,
+  c: number,
+  side: Side,
+  opp: Side,
+  backRow: number,
+  isOppositeFlank: boolean,
+  blockedEnemyRookAhead: boolean,
+): boolean {
   // Purpose 3 (Loophole 3 fix): Back-rank Rook escape highway ONLY when that Rook faces a
   // real profitable attack right now (NOT a zero-gain Rook poke!), and NEVER treat lifting
   // an opposite-flank corner Lance directly into a blocked enemy Rook's file (`△９二飛`) as a safe escape!
-  if (!(isOppositeFlank && blockedEnemyRookAhead)) {
-    for (let rc = 0; rc < 9; rc++) {
-      if (rc === c) continue;
-      const bp = board[backRow][rc];
-      if (!bp || bp.side !== side || bp.type !== 'R') continue;
-      if (!isSquareAttackedBy(board, backRow, rc, opp)) continue;
-      if (computeEnhancedStandingSee(board, backRow, rc) < FREE_PAWN_SEE_THRESHOLD) {
-        continue;
+  if (isOppositeFlank && blockedEnemyRookAhead) {
+    return false;
+  }
+  for (let rc = 0; rc < 9; rc++) {
+    if (rc === c) continue;
+    const bp = board[backRow][rc];
+    if (!bp || bp.side !== side || bp.type !== 'R') continue;
+    if (!isSquareAttackedBy(board, backRow, rc, opp)) continue;
+    if (computeEnhancedStandingSee(board, backRow, rc) < FREE_PAWN_SEE_THRESHOLD) {
+      continue;
+    }
+    const step = rc < c ? 1 : -1;
+    let cc = rc + step;
+    let walled = false;
+    while (cc !== c) {
+      const mid = board[backRow][cc];
+      if (mid && mid.side === side && mid.type !== 'K') {
+        walled = true;
+        break;
       }
-      const step = rc < c ? 1 : -1;
-      let cc = rc + step;
-      let walled = false;
-      while (cc !== c) {
-        const mid = board[backRow][cc];
-        if (mid && mid.side === side && mid.type !== 'K') {
-          walled = true;
-          break;
-        }
-        cc += step;
-      }
-      if (!walled) {
-        return true;
-      }
+      cc += step;
+    }
+    if (!walled) {
+      return true;
     }
   }
+  return false;
+}
 
+/** 香移動の目的判定 Purpose 4a/4b & Fix 2.1: 危機回避・直進利き防御・新規防御利きの増加（挙動不変抽出） */
+function hasBlockedLanceDefensePurpose(
+  board: Board,
+  r: number,
+  c: number,
+  side: Side,
+  opp: Side,
+  backRow: number,
+  forwardDir: number,
+  relRow: number,
+  ownKing: [number, number] | null,
+): boolean {
   // Purpose 4a (Loophole 3 & self-cancellation fix): Crisis evasion (`危機回避`).
   // Strictly distinguishes:
   //  - Unpromoted enemy `B`/`R` attacking the corner `(backRow, c)`: vacating the corner
@@ -4151,8 +4190,83 @@ export function hasGenuineBlockedLancePurpose(
       scanR += forwardDir;
     }
   }
-
   return false;
+}
+
+export function hasGenuineBlockedLancePurpose(
+  board: Board,
+  r: number,
+  c: number,
+  side: Side,
+  ownKing: [number, number] | null,
+  oppKing: [number, number] | null,
+  allowAnagumaTactic = false,
+): boolean {
+  const opp = oppositeSide(side);
+  const backRow = side === 'SENTE' ? 8 : 0;
+  const forwardDir = side === 'SENTE' ? -1 : 1;
+  const relRow = side === 'SENTE' ? r : 8 - r;
+  const isOppositeFlank =
+    ownKing !== null && Math.abs(ownKing[1] - c) >= 3;
+  const blockedEnemyRookAhead =
+    (c === 0 || c === 8) && hasBlockedEnemyRookOnEdgeFile(board, r, c, side);
+
+  if (
+    hasBlockedLanceCornerTuckPurpose(
+      board,
+      r,
+      c,
+      side,
+      opp,
+      backRow,
+      forwardDir,
+      relRow,
+      ownKing,
+      allowAnagumaTactic,
+    )
+  ) {
+    return true;
+  }
+  if (
+    hasBlockedLanceEdgeAttackPurpose(
+      board,
+      r,
+      c,
+      side,
+      opp,
+      forwardDir,
+      relRow,
+      isOppositeFlank,
+      blockedEnemyRookAhead,
+      oppKing,
+    )
+  ) {
+    return true;
+  }
+  if (
+    hasBlockedLanceRookEscapePurpose(
+      board,
+      c,
+      side,
+      opp,
+      backRow,
+      isOppositeFlank,
+      blockedEnemyRookAhead,
+    )
+  ) {
+    return true;
+  }
+  return hasBlockedLanceDefensePurpose(
+    board,
+    r,
+    c,
+    side,
+    opp,
+    backRow,
+    forwardDir,
+    relRow,
+    ownKing,
+  );
 }
 
 
