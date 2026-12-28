@@ -83,7 +83,6 @@ import {
   hasFriendlyMajorSupport,
   hasOwnPawnOnCol,
   hasVerifiedKingCrisisFromAnalysis,
-  isDeadLanceDropBehindFriendlyLance,
   isHighValueThreatPiece,
   isPromotedSmallPiece,
   isSquareTargetedByPromotingEnemyMajor,
@@ -5396,9 +5395,6 @@ export function generateAutonomousPieceProposals(
     // Fast pre-filter: skip obviously pointless far drops before making move in place
     if (m.isDrop) {
       if (isTrappedCornerBishopDrop(board, m, side, ownKing, oppKing)) continue;
-      if (isDeadLanceDropBehindFriendlyLance(board, m, side, ownKing, oppKing)) {
-        continue;
-      }
       if (
         m.pieceType === 'P' &&
         distOpp >= 4 &&
@@ -9569,12 +9565,6 @@ function evaluatePieceEffectiveWork(
       } else if (edgeSelfBlockedB && !underActiveOwnThreat && !isDefenseMode && relRow <= 6) {
         disciplineDelta -= 45;
       } else {
-        if (!underActiveOwnThreat && !isDefenseMode && (c === 0 || c === 8)) {
-          const edgeTrapWarn = evaluateEdgeBishopTrapWarning(board, r, c, side);
-          if (edgeTrapWarn < 0) {
-            disciplineDelta += edgeTrapWarn;
-          }
-        }
         if (
           activeFwdTargets >= 3 &&
           computeEnhancedStandingSee(board, r, c) < MINOR_KL_HANG_THRESHOLD
