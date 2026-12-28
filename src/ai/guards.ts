@@ -1178,6 +1178,7 @@ function applyRootBlunderSafetyGate(
   const inspectCandidate = (entry: RootScoredMove): void => {
     if (inspected.has(entry)) return;
     inspected.add(entry);
+    entry.seeGateInspected = true;
 
     // Exemption 1 (Fix 1.4): Do NOT alter real forced mate scores (winning >= MATE_BOUND
     // or negative losing-mate survival < -MATE_SCORE_GUARD). Non-mate tactical bonuses
@@ -1525,6 +1526,8 @@ export interface RootScoredMove {
   createdTsumero?: boolean;
   createdNitesuki?: boolean;
   isSeeBlunder?: boolean;
+  /** 安全ゲート（applyRootBlunderSafetyGate）で検査済みかどうか。 */
+  seeGateInspected?: boolean;
   sharedHisshi?: boolean;
   hisshiBonusApplied?: number;
   sharedTsumero?: boolean;
@@ -3996,7 +3999,12 @@ function applyRootAntiBlunderAndVariety(
  */
 function filterMateBlunders(
   state: ShogiState,
-  scored: {move: ShogiMove; score: number; isSeeBlunder?: boolean}[],
+  scored: {
+    move: ShogiMove;
+    score: number;
+    isSeeBlunder?: boolean;
+    seeGateInspected?: boolean;
+  }[],
   legalMoves: ShogiMove[],
   difficulty: Difficulty,
   engineOpts: AIEngineOptions,
@@ -4038,13 +4046,45 @@ function filterMateBlunders(
     if (i > 0 && performance.now() > filterDeadline) break;
     const candEntry = scored[i];
     const candMove = candEntry.move;
-    const candIsBlunder = Boolean(candEntry.isSeeBlunder) && !inProvenLosingMate;
+    let candIsBlunder = Boolean(candEntry.isSeeBlunder) && !inProvenLosingMate;
     const {board: nb, hands: nh} = applyMoveRaw(
       state.board,
       state.hands,
       candMove,
       side,
     );
+    // 安全ゲートの検査窓から漏れた未検査手（isSeeBlunder === undefined）を
+    // 「安全な手」と誤認して大駒・金銀放置（例：G4 45手目 ▲５五角/▲９八香）を選ばないようオンデマンド検証
+    if (
+      !candIsBlunder &&
+      !candEntry.seeGateInspected &&
+      !inProvenLosingMate &&
+      Math.abs(candEntry.score) <= MATE_SCORE_GUARD &&
+      !isInCheck(nb, opp)
+    ) {
+      const cap =
+        candMove.captured ??
+        (!candMove.isDrop
+          ? (state.board[candMove.toRow]?.[candMove.toCol] ?? null)
+          : null);
+      const ownGain =
+        cap && cap.side === opp
+          ? getCaptureValue(cap.type, cap.promoted)
+          : 0;
+      const threat = getMaxPieceSeeThreatVerified(nb, nh, side, opp, true);
+      const netMajor = Math.max(0, threat.maxMajorSee - ownGain);
+      const netAny = Math.max(0, threat.maxAnySee - ownGain);
+      if (
+        (threat.maxMajorSee >= NULL_MOVE_MAJOR_THRESHOLD &&
+          netMajor >= NULL_MOVE_MAJOR_THRESHOLD) ||
+        (threat.maxAnySee >= MINOR_KL_HANG_THRESHOLD &&
+          netAny >= MINOR_KL_HANG_THRESHOLD)
+      ) {
+        candIsBlunder = true;
+        candEntry.isSeeBlunder = true;
+      }
+      candEntry.seeGateInspected = true;
+    }
     const nextState: ShogiState = {
       ...state,
       board: nb,

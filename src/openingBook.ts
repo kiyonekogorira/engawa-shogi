@@ -708,6 +708,24 @@ function hasEnemyMajorPromotionThreat(state: ShogiState): boolean {
   return false;
 }
 
+/**
+ * 相手の歩が次の1手で自陣へ無防備に成り込める（と金を作られる）
+ * 差し迫った戦術的脅威を検出する。
+ * 例：G3 16手目 △８六歩 → 次 △８七歩成（飛車先の無防備な突破）の定跡盲点を防ぐ。
+ */
+function hasEnemyPawnPromotionThreat(state: ShogiState): boolean {
+  const side = state.turn;
+  const opp = oppositeSide(side);
+  const oppMoves = getLegalMoves(state.board, state.hands, opp);
+  for (const m of oppMoves) {
+    if (m.isDrop || !m.promote || m.pieceType !== 'P') continue;
+    if (!isSquareAttackedBy(state.board, m.toRow, m.toCol, side)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function shouldExitOpeningBook(
   state: ShogiState,
   legalMoves: ShogiMove[],
@@ -717,6 +735,7 @@ export function shouldExitOpeningBook(
   if (hasUrgentTacticalCapture(state, legalMoves)) return true;
   if (hasEnemyApproachingOwnCamp(state.board, side)) return true;
   if (hasEnemyMajorPromotionThreat(state)) return true;
+  if (hasEnemyPawnPromotionThreat(state)) return true;
   if (hasCheaperAttackerOnValuablePiece(state.board, side, false)) return true;
   return false;
 }
