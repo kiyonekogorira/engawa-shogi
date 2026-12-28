@@ -187,6 +187,7 @@ import {
   setLastSearchStats,
   storeTT,
   ttTables,
+  type SafetyGateStats,
 } from './tt';
 
 
@@ -559,6 +560,440 @@ function applyPostSearchSafetyGuards(
 }
 
 
+/** 安全ゲート §1: 王手候補の自殺王手・非捕獲回避時の大駒放置を検証（挙動不変抽出） */
+function inspectSafetyGateCheckMove(
+  state: ShogiState,
+  entry: RootScoredMove,
+  m: ShogiMove,
+  nb: Board,
+  nh: Hands,
+  side: Side,
+  opp: Side,
+  ownCapturedGain: number,
+  movedIsKnightOrLance: boolean,
+  majorCrisisThreshold: number,
+  difficulty: Difficulty,
+  engineOpts: AIEngineOptions,
+  tsumeroDeadline: number,
+  isCancelled: () => boolean,
+  hasSafeMajorEscape: () => boolean,
+): void {
+  const checkThreat = evaluateCheckEvasionBlunderThreat(
+    state,
+    nb,
+    nh,
+    side,
+    opp,
+    ownCapturedGain,
+    difficulty,
+    engineOpts,
+    tsumeroDeadline,
+    isCancelled,
+    [m.toRow, m.toCol],
+    movedIsKnightOrLance,
+  );
+  if (checkThreat.isCheckmate) return;
+  if (checkThreat.unrefutedLoss > 0) {
+    entry.isSeeBlunder = true;
+    if (checkThreat.isMajorLoss) {
+      entry.score -= Math.round(checkThreat.unrefutedLoss * 1.35) + 320;
+    } else if (checkThreat.isKnightLanceLoss) {
+      entry.score -= Math.round(checkThreat.unrefutedLoss * 1.15) + 160;
+    } else {
+      entry.score -= Math.round(checkThreat.unrefutedLoss * 1.25) + 220;
+    }
+    return;
+  }
+  if (!entry.createdTsumero && hasSafeMajorEscape()) {
+    const preCheckMajorThreat = getMaxPieceSeeThreatVerified(nb, nh, side, opp, false);
+    if (
+      preCheckMajorThreat.maxMajorSee >= majorCrisisThreshold &&
+      Math.max(0, preCheckMajorThreat.maxMajorSee - ownCapturedGain) >= majorCrisisThreshold
+    ) {
+      const checkEvasions = generateEvasionMoves(nb, nh, opp);
+      let bestEvHangingMajorLoss = 0;
+      const maxEvCheck = Math.min(checkEvasions.length, 6);
+      for (let ei = 0; ei < maxEvCheck; ei++) {
+        const ev = checkEvasions[ei];
+        if (ev.captured) continue;
+        const {board: evB, hands: evH} = applyMoveRaw(nb, nh, ev, opp);
+        if (findOnePlyMate(evB, evH, side)) continue;
+        const evMaj = getMaxPieceSeeThreatVerified(evB, evH, side, opp, false);
+        const evNetLoss = Math.max(0, evMaj.maxMajorSee - ownCapturedGain);
+        if (evNetLoss < majorCrisisThreshold) continue;
+        const remEvMs = tsumeroDeadline - performance.now();
+        if (difficulty !== 'beginner' && remEvMs > 1.5 && !isCancelled()) {
+          const evMate3 = findForcedMate(
+            {...state, board: evB, hands: evH, turn: side, resolution: {type: 'ONGOING'}},
+            {minPlies: 3, maxPlies: 3, maxTimeMs: Math.min(3.5, remEvMs), maxNodes: 700},
+          );
+          if (evMate3.hasMate) continue;
+        }
+        if (evNetLoss > bestEvHangingMajorLoss) bestEvHangingMajorLoss = evNetLoss;
+      }
+      if (bestEvHangingMajorLoss >= majorCrisisThreshold) {
+        entry.isSeeBlunder = true;
+        entry.score -= Math.round(bestEvHangingMajorLoss * 1.35) + 320;
+      }
+    }
+  }
+}
+
+/** 安全ゲート §2: 大駒・金銀・桂香危機のない局面での無目的タダ捨て歩突き検証（挙動不変抽出） */
+function inspectSafetyGateFreePawnPush(
+  state: ShogiState,
+  scored: RootScoredMove[],
+  entry: RootScoredMove,
+  m: ShogiMove,
+  nb: Board,
+  nh: Hands,
+  side: Side,
+  opp: Side,
+  ownCapturedGain: number,
+  difficulty: Difficulty,
+  gateStats: SafetyGateStats,
+): void {
+      if (
+        difficulty !== 'beginner' &&
+        !m.isDrop &&
+        m.pieceType === 'P' &&
+        !m.promote &&
+        !entry.createdTsumero &&
+        ownCapturedGain === 0
+      ) {
+        const pawnRecap = getVerifiedSquareRecaptureThreat(
+          nb,
+          nh,
+          m.toRow,
+          m.toCol,
+          side,
+          opp,
+          FREE_PAWN_SEE_THRESHOLD,
+        );
+        const netPawnLoss = Math.max(0, pawnRecap.see - ownCapturedGain);
+        if (netPawnLoss >= FREE_PAWN_SEE_THRESHOLD) {
+          const ownKingP = findKing(state.board, side);
+          const oppKingP = findKing(state.board, opp);
+          const toRelP = side === 'SENTE' ? m.toRow : 8 - m.toRow;
+          const distOppP = oppKingP
+            ? Math.max(
+                Math.abs(m.toRow - oppKingP[0]),
+                Math.abs(m.toCol - oppKingP[1]),
+              )
+            : 9;
+          const defendsOwnKing =
+            blocksEnemySliderIntoOwnCamp(
+              state.board,
+              m.toRow,
+              m.toCol,
+              side,
+              ownKingP,
+            ) ||
+            (ownKingP !== null &&
+              Math.max(
+                Math.abs(m.toRow - ownKingP[0]),
+                Math.abs(m.toCol - ownKingP[1]),
+              ) <= 1 &&
+              isSquareAttackedBy(state.board, m.toRow, m.toCol, opp));
+          const isTatakiOrDeflection =
+            isTatakiOrTsugiPawnMove(state.board, m, side, oppKingP).isTataki ||
+            pawnDropLuresCapturerOffDefense(
+              state.board,
+              state.hands,
+              m,
+              side,
+              oppKingP,
+            );
+          const isSupportedTarefu =
+            toRelP === 3 &&
+            distOppP <= 3 &&
+            countSquareDefenders(nb, m.toRow, m.toCol, side) >= 1;
+
+          // Do not blindly block purposeful pawn sacrifices confirmed by deep search
+          let bestQuietAltScore = -Infinity;
+          for (let qi = 0; qi < Math.min(scored.length, 10); qi++) {
+            const alt = scored[qi];
+            if (alt === entry || alt.isSeeBlunder) continue;
+            if (
+              !alt.move.isDrop &&
+              alt.move.pieceType === 'P' &&
+              !alt.move.promote &&
+              alt.move.captured === null
+            ) {
+              continue;
+            }
+            if (alt.score > bestQuietAltScore) {
+              bestQuietAltScore = alt.score;
+            }
+          }
+          const confirmedDeepSacrifice =
+            bestQuietAltScore > -Infinity &&
+            entry.score >= bestQuietAltScore + 180;
+
+          if (
+            !defendsOwnKing &&
+            !isTatakiOrDeflection &&
+            !isSupportedTarefu &&
+            !confirmedDeepSacrifice
+          ) {
+            const pawnBlunderPen = Math.min(
+              280,
+              Math.max(
+                195,
+                195 + Math.round((netPawnLoss - FREE_PAWN_SEE_THRESHOLD) * 0.5),
+              ),
+            );
+            entry.score -= pawnBlunderPen;
+            gateStats.freePawnPenalized += 1;
+          }
+        }
+      }
+}
+
+/** 安全ゲート §4: 相手の最善取り込み直後に即詰みが残る真の捨て駒免除判定（挙動不変抽出） */
+function hasSafetyGateMateAfterOppCapture(
+  state: ShogiState,
+  nb: Board,
+  nh: Hands,
+  side: Side,
+  opp: Side,
+  activeOppCapture: ShogiMove | null,
+  difficulty: Difficulty,
+  tsumeroDeadline: number,
+  isCancelled: () => boolean,
+): boolean {
+  if (!activeOppCapture) return false;
+  const {board: afterCapB, hands: afterCapH} = applyMoveRaw(nb, nh, activeOppCapture, opp);
+  if (isInCheck(afterCapB, side)) {
+    return Boolean(findOnePlyMate(afterCapB, afterCapH, side));
+  }
+  if (findOnePlyMate(afterCapB, afterCapH, side)) return true;
+  const remCapMs = tsumeroDeadline - performance.now();
+  if (difficulty !== 'beginner' && remCapMs > 1.5 && !isCancelled()) {
+    const afterCapState: ShogiState = {
+      ...state,
+      board: afterCapB,
+      hands: afterCapH,
+      turn: side,
+      resolution: {type: 'ONGOING'},
+    };
+    const m3 = findForcedMate(afterCapState, {
+      minPlies: 3,
+      maxPlies: 3,
+      maxTimeMs: Math.min(3.5, remCapMs),
+      maxNodes: 750,
+    });
+    if (m3.hasMate) return true;
+  }
+  return false;
+}
+
+/** 安全ゲート §3: 大駒・金銀・桂香の純収支損失（取り返し二重計上防止含む）算出（挙動不変抽出） */
+function computeSafetyGateNetBlunder(
+  state: ShogiState,
+  m: ShogiMove,
+  nb: Board,
+  nh: Hands,
+  side: Side,
+  opp: Side,
+  ownCapturedGain: number,
+  movedIsKnightOrLance: boolean,
+  verifiedThreat: ReturnType<typeof getMaxPieceSeeThreatVerified>,
+  effectiveKlThreat: {see: number; bestCap: ShogiMove | null; givesCheck: boolean; sq?: [number, number] | null},
+  rawTriggersMajorCrisis: boolean,
+  rawTriggersHighValueBlunder: boolean,
+  rawTriggersKnightLanceBlunder: boolean,
+  majorCrisisThreshold: number,
+  highValueThreshold: number,
+  knightLanceThreshold: number,
+  hasSafeMajorEscape: () => boolean,
+): {
+  activeOppCapture: ShogiMove | null;
+  triggersMajorCrisis: boolean;
+  triggersHighValueBlunder: boolean;
+  triggersKnightLanceBlunder: boolean;
+  netBlunderLoss: number;
+} | null {
+    const activeOppCapture =
+      rawTriggersMajorCrisis && verifiedThreat.bestMajorCapture
+        ? verifiedThreat.bestMajorCapture
+        : rawTriggersMajorCrisis || rawTriggersHighValueBlunder
+          ? verifiedThreat.bestOppCapture
+          : effectiveKlThreat.bestCap;
+    const activeOppCaptureGivesCheck =
+      rawTriggersMajorCrisis && verifiedThreat.bestMajorCapture
+        ? verifiedThreat.bestMajorCaptureGivesCheck
+        : rawTriggersMajorCrisis || rawTriggersHighValueBlunder
+          ? verifiedThreat.bestOppCaptureGivesCheck
+          : effectiveKlThreat.givesCheck;
+
+    // Upgrade 3 — Strict Hanging Major Verification (`52. △９四歩` leaving `７二飛` hanging to `53. ▲７二と金`!):
+    // 1. When an own Major (`R`/`+R`/`B`/`+B`) is hanging (`rawTriggersMajorCrisis`) AND a safe escape
+    //    exists (`hasSafeMajorEscape()`), NEVER let a mere next-ply counter-attack threat
+    //    (`counterCaptureGain` on a non-capture move like `△９四歩` threatening `９五角`) excuse
+    //    abandoning the Major! Only `ownCapturedGain` (actual material captured on THIS ply!) offsets it!
+    // 2. Even when trapped (`!hasSafeMajorEscape()`) or for non-Major pieces, fix recapture double-counting:
+    //    if `activeOppCapture` landed on a square defended by `side`, skipping the recapture to
+    //    counter-capture elsewhere leaves opponent keeping the FULL value of the captured piece!
+    const rawCounterCaptureGain = activeOppCaptureGivesCheck
+      ? 0
+      : computeCounterCaptureGainAfterOppCapture(
+          nb,
+          nh,
+          activeOppCapture,
+          side,
+          opp,
+          state.board,
+        );
+
+    const computeEffectiveNetLoss = (
+      replyLoss: number,
+      allowNextPlyCounter: boolean,
+    ): number => {
+      const lossAfterOwnCap = Math.max(0, replyLoss - ownCapturedGain);
+      if (
+        !allowNextPlyCounter ||
+        rawCounterCaptureGain <= 0 ||
+        !activeOppCapture
+      ) {
+        return lossAfterOwnCap;
+      }
+      const capTarget = nb[activeOppCapture.toRow]?.[activeOppCapture.toCol];
+      const squareDefendedBySide = isSquareAttackedBy(
+        nb,
+        activeOppCapture.toRow,
+        activeOppCapture.toCol,
+        side,
+      );
+      if (squareDefendedBySide && capTarget && capTarget.side === side) {
+        // Skipping recapture to take on another square loses the full captureValue of `capTarget`
+        // (plus any opponent promotion board-value gain) instead of the recaptured SEE!
+        const fullTargetVal = getCaptureValue(
+          capTarget.type,
+          capTarget.promoted,
+        );
+        const oppPromoGain =
+          activeOppCapture.promote && activeOppCapture.fromRow !== undefined
+            ? Math.max(
+                0,
+                getBoardValue(activeOppCapture.pieceType, true) -
+                  getBoardValue(activeOppCapture.pieceType, false),
+              )
+            : 0;
+        const fullNoRecaptureLoss = Math.max(
+          replyLoss,
+          fullTargetVal + oppPromoGain,
+        );
+        const counterLineLoss = Math.max(
+          0,
+          fullNoRecaptureLoss - ownCapturedGain - rawCounterCaptureGain,
+        );
+        return Math.min(lossAfterOwnCap, counterLineLoss);
+      }
+      return Math.max(0, replyLoss - ownCapturedGain - rawCounterCaptureGain);
+    };
+
+    const allowMajorNextPlyCounter = rawTriggersMajorCrisis
+      ? !hasSafeMajorEscape()
+      : true;
+    const netMajorLoss = computeEffectiveNetLoss(
+      verifiedThreat.maxMajorSee,
+      allowMajorNextPlyCounter,
+    );
+    const netAnyLoss = computeEffectiveNetLoss(
+      verifiedThreat.maxAnySee,
+      allowMajorNextPlyCounter,
+    );
+    // Fix ②.1: NEVER set allowNextPlyCounter=true blindly for Knights/Lances!
+    // Block speculative counter-capture math whenever the Lance/Knight itself is walked into
+    // capture (e.g. `53. ▲９八香 → 54. △同龍馬`), captured by an enemy Major/Promoted Major,
+    // paired with a Major/G/S crisis, or lacking a real counter-capture of equal/greater value.
+    const klSqCheck = effectiveKlThreat.sq ?? [m.toRow, m.toCol];
+    const klMovedIntoCapture = Boolean(
+      movedIsKnightOrLance &&
+        klSqCheck[0] === m.toRow &&
+        klSqCheck[1] === m.toCol,
+    );
+    const klCapturedByMajor = Boolean(
+      effectiveKlThreat.bestCap &&
+        (effectiveKlThreat.bestCap.pieceType === 'R' ||
+          effectiveKlThreat.bestCap.pieceType === 'B'),
+    );
+    const klCounterGain =
+      !rawTriggersKnightLanceBlunder ||
+      klMovedIntoCapture ||
+      klCapturedByMajor ||
+      effectiveKlThreat.givesCheck
+        ? 0
+        : activeOppCapture === effectiveKlThreat.bestCap
+          ? rawCounterCaptureGain
+          : computeCounterCaptureGainAfterOppCapture(
+              nb,
+              nh,
+              effectiveKlThreat.bestCap,
+              side,
+              opp,
+              state.board,
+            );
+    const allowKlNextPlyCounter =
+      !klMovedIntoCapture &&
+      !klCapturedByMajor &&
+      !rawTriggersMajorCrisis &&
+      !rawTriggersHighValueBlunder &&
+      klCounterGain >= effectiveKlThreat.see;
+    const netKlLoss = computeEffectiveNetLoss(
+      effectiveKlThreat.see,
+      allowKlNextPlyCounter,
+    );
+    const triggersMajorCrisis =
+      rawTriggersMajorCrisis && netMajorLoss >= majorCrisisThreshold;
+    const triggersHighValueBlunder =
+      rawTriggersHighValueBlunder && netAnyLoss >= highValueThreshold;
+    const triggersKnightLanceBlunder =
+      rawTriggersKnightLanceBlunder && netKlLoss >= knightLanceThreshold;
+
+    const klSq = effectiveKlThreat.sq ?? [m.toRow, m.toCol];
+    const klOnSameSquareAsMajor = Boolean(
+      verifiedThreat.bestMajorCapture &&
+        verifiedThreat.bestMajorCapture.toRow === klSq[0] &&
+        verifiedThreat.bestMajorCapture.toCol === klSq[1],
+    );
+    const klOnSameSquareAsAnyThreat = Boolean(
+      verifiedThreat.threatenedSquare &&
+        verifiedThreat.threatenedSquare[0] === klSq[0] &&
+        verifiedThreat.threatenedSquare[1] === klSq[1],
+    );
+    const baseWorstLoss = rawTriggersMajorCrisis
+      ? Math.max(netMajorLoss, netAnyLoss)
+      : rawTriggersHighValueBlunder
+        ? netAnyLoss
+        : netKlLoss;
+    const extraKlCompoundLoss =
+      triggersKnightLanceBlunder &&
+      (triggersMajorCrisis || triggersHighValueBlunder) &&
+      !klOnSameSquareAsMajor &&
+      !klOnSameSquareAsAnyThreat
+        ? Math.round(netKlLoss * 0.85)
+        : 0;
+    const netBlunderLoss =
+      Math.max(baseWorstLoss, netKlLoss) + extraKlCompoundLoss;
+
+    if (
+      !triggersMajorCrisis &&
+      !triggersHighValueBlunder &&
+      !triggersKnightLanceBlunder
+    ) {
+      return null;
+    }
+  return {
+    activeOppCapture,
+    triggersMajorCrisis,
+    triggersHighValueBlunder,
+    triggersKnightLanceBlunder,
+    netBlunderLoss,
+  };
+}
+
 /**
  * Principle 2 — Layer C + Fix 1 & Fix 2 Root Final 1-Ply Blunder & Abandonment Safety Gate:
  *  - Evaluates `afterThreat` in ABSOLUTE terms (NOT `after - before`!) so abandoning an
@@ -771,99 +1206,11 @@ function applyRootBlunderSafetyGate(
     // Checks ALL legal check-evading captures including `KING` capturing the checking piece (`76. △６八金 → 77. ▲同玉`)
     // AND free-capture Knight/Lance checks (`>= 310`)!
     if (isInCheck(nb, opp)) {
-      const checkThreat = evaluateCheckEvasionBlunderThreat(
-        state,
-        nb,
-        nh,
-        side,
-        opp,
-        ownCapturedGain,
-        difficulty,
-        engineOpts,
-        tsumeroDeadline,
-        isCancelled,
-        [m.toRow, m.toCol],
-        movedIsKnightOrLance,
+      inspectSafetyGateCheckMove(
+        state, entry, m, nb, nh, side, opp, ownCapturedGain,
+        movedIsKnightOrLance, majorCrisisThreshold, difficulty, engineOpts,
+        tsumeroDeadline, isCancelled, hasSafeMajorEscape,
       );
-      if (checkThreat.isCheckmate) {
-        return; // Immediate checkmate!
-      }
-      if (checkThreat.unrefutedLoss > 0) {
-        // Suicidal checking move hangs a Major, Gold/Silver/Tokin-trade, or moved Knight/Lance
-        // to a legal check-evading capture (including `▲同玉` or `△６五飛`) with NO forced mate and NO equal gain!
-        entry.isSeeBlunder = true;
-        if (checkThreat.isMajorLoss) {
-          entry.score -= Math.round(checkThreat.unrefutedLoss * 1.35) + 320;
-        } else if (checkThreat.isKnightLanceLoss) {
-          entry.score -= Math.round(checkThreat.unrefutedLoss * 1.15) + 160;
-        } else {
-          entry.score -= Math.round(checkThreat.unrefutedLoss * 1.25) + 220;
-        }
-        return;
-      }
-
-      // Fix 1.2: Even when no capturing evasion wins immediately, verify that a non-capturing
-      // evasion (e.g. quiet King sidestep `△５二玉`) does NOT leave our own Rook/Bishop/Dragon/Horse
-      // hanging (`maxMajorSee >= 360`, e.g. after `80. △８四金打 → 81. ▲５四桂打 [王手]`) when a safe escape exists!
-      if (!entry.createdTsumero && hasSafeMajorEscape()) {
-        const preCheckMajorThreat = getMaxPieceSeeThreatVerified(
-          nb,
-          nh,
-          side,
-          opp,
-          false,
-        );
-        if (
-          preCheckMajorThreat.maxMajorSee >= majorCrisisThreshold &&
-          Math.max(0, preCheckMajorThreat.maxMajorSee - ownCapturedGain) >=
-            majorCrisisThreshold
-        ) {
-          const checkEvasions = generateEvasionMoves(nb, nh, opp);
-          let bestEvHangingMajorLoss = 0;
-          const maxEvCheck = Math.min(checkEvasions.length, 6);
-          for (let ei = 0; ei < maxEvCheck; ei++) {
-            const ev = checkEvasions[ei];
-            if (ev.captured) continue;
-            const {board: evB, hands: evH} = applyMoveRaw(nb, nh, ev, opp);
-            if (findOnePlyMate(evB, evH, side)) continue;
-            const evMaj = getMaxPieceSeeThreatVerified(
-              evB,
-              evH,
-              side,
-              opp,
-              false,
-            );
-            const evNetLoss = Math.max(0, evMaj.maxMajorSee - ownCapturedGain);
-            if (evNetLoss < majorCrisisThreshold) continue;
-            const remEvMs = tsumeroDeadline - performance.now();
-            if (difficulty !== 'beginner' && remEvMs > 1.5 && !isCancelled()) {
-              const evMate3 = findForcedMate(
-                {
-                  ...state,
-                  board: evB,
-                  hands: evH,
-                  turn: side,
-                  resolution: {type: 'ONGOING'},
-                },
-                {
-                  minPlies: 3,
-                  maxPlies: 3,
-                  maxTimeMs: Math.min(3.5, remEvMs),
-                  maxNodes: 700,
-                },
-              );
-              if (evMate3.hasMate) continue;
-            }
-            if (evNetLoss > bestEvHangingMajorLoss) {
-              bestEvHangingMajorLoss = evNetLoss;
-            }
-          }
-          if (bestEvHangingMajorLoss >= majorCrisisThreshold) {
-            entry.isSeeBlunder = true;
-            entry.score -= Math.round(bestEvHangingMajorLoss * 1.35) + 320;
-          }
-        }
-      }
       return;
     }
 
@@ -939,317 +1286,39 @@ function applyRootBlunderSafetyGate(
       !rawTriggersKnightLanceBlunder
     ) {
       // Fix 1.1 — Free Aimless Pawn-Push Blunder Check (in captureValue units: free P = 215 >= 183)
-      if (
-        difficulty !== 'beginner' &&
-        !m.isDrop &&
-        m.pieceType === 'P' &&
-        !m.promote &&
-        !entry.createdTsumero &&
-        ownCapturedGain === 0
-      ) {
-        const pawnRecap = getVerifiedSquareRecaptureThreat(
-          nb,
-          nh,
-          m.toRow,
-          m.toCol,
-          side,
-          opp,
-          FREE_PAWN_SEE_THRESHOLD,
-        );
-        const netPawnLoss = Math.max(0, pawnRecap.see - ownCapturedGain);
-        if (netPawnLoss >= FREE_PAWN_SEE_THRESHOLD) {
-          const ownKingP = findKing(state.board, side);
-          const oppKingP = findKing(state.board, opp);
-          const toRelP = side === 'SENTE' ? m.toRow : 8 - m.toRow;
-          const distOppP = oppKingP
-            ? Math.max(
-                Math.abs(m.toRow - oppKingP[0]),
-                Math.abs(m.toCol - oppKingP[1]),
-              )
-            : 9;
-          const defendsOwnKing =
-            blocksEnemySliderIntoOwnCamp(
-              state.board,
-              m.toRow,
-              m.toCol,
-              side,
-              ownKingP,
-            ) ||
-            (ownKingP !== null &&
-              Math.max(
-                Math.abs(m.toRow - ownKingP[0]),
-                Math.abs(m.toCol - ownKingP[1]),
-              ) <= 1 &&
-              isSquareAttackedBy(state.board, m.toRow, m.toCol, opp));
-          const isTatakiOrDeflection =
-            isTatakiOrTsugiPawnMove(state.board, m, side, oppKingP).isTataki ||
-            pawnDropLuresCapturerOffDefense(
-              state.board,
-              state.hands,
-              m,
-              side,
-              oppKingP,
-            );
-          const isSupportedTarefu =
-            toRelP === 3 &&
-            distOppP <= 3 &&
-            countSquareDefenders(nb, m.toRow, m.toCol, side) >= 1;
-
-          // Do not blindly block purposeful pawn sacrifices confirmed by deep search
-          let bestQuietAltScore = -Infinity;
-          for (let qi = 0; qi < Math.min(scored.length, 10); qi++) {
-            const alt = scored[qi];
-            if (alt === entry || alt.isSeeBlunder) continue;
-            if (
-              !alt.move.isDrop &&
-              alt.move.pieceType === 'P' &&
-              !alt.move.promote &&
-              alt.move.captured === null
-            ) {
-              continue;
-            }
-            if (alt.score > bestQuietAltScore) {
-              bestQuietAltScore = alt.score;
-            }
-          }
-          const confirmedDeepSacrifice =
-            bestQuietAltScore > -Infinity &&
-            entry.score >= bestQuietAltScore + 180;
-
-          if (
-            !defendsOwnKing &&
-            !isTatakiOrDeflection &&
-            !isSupportedTarefu &&
-            !confirmedDeepSacrifice
-          ) {
-            const pawnBlunderPen = Math.min(
-              280,
-              Math.max(
-                195,
-                195 + Math.round((netPawnLoss - FREE_PAWN_SEE_THRESHOLD) * 0.5),
-              ),
-            );
-            entry.score -= pawnBlunderPen;
-            gateStats.freePawnPenalized += 1;
-          }
-        }
-      }
+      inspectSafetyGateFreePawnPush(
+        state, scored, entry, m, nb, nh, side, opp, ownCapturedGain, difficulty, gateStats,
+      );
       return;
     }
 
     // Fix 1.2: Always anchor `activeOppCapture` to `bestMajorCapture` when a Major is hanging
     // (so `hasImmediateMateAfterOppCapture` verifies against the Rook/Bishop capture itself,
     // NOT an unrelated Gold capture with slightly higher SEE!).
-    const activeOppCapture =
-      rawTriggersMajorCrisis && verifiedThreat.bestMajorCapture
-        ? verifiedThreat.bestMajorCapture
-        : rawTriggersMajorCrisis || rawTriggersHighValueBlunder
-          ? verifiedThreat.bestOppCapture
-          : effectiveKlThreat.bestCap;
-    const activeOppCaptureGivesCheck =
-      rawTriggersMajorCrisis && verifiedThreat.bestMajorCapture
-        ? verifiedThreat.bestMajorCaptureGivesCheck
-        : rawTriggersMajorCrisis || rawTriggersHighValueBlunder
-          ? verifiedThreat.bestOppCaptureGivesCheck
-          : effectiveKlThreat.givesCheck;
-
-    // Upgrade 3 — Strict Hanging Major Verification (`52. △９四歩` leaving `７二飛` hanging to `53. ▲７二と金`!):
-    // 1. When an own Major (`R`/`+R`/`B`/`+B`) is hanging (`rawTriggersMajorCrisis`) AND a safe escape
-    //    exists (`hasSafeMajorEscape()`), NEVER let a mere next-ply counter-attack threat
-    //    (`counterCaptureGain` on a non-capture move like `△９四歩` threatening `９五角`) excuse
-    //    abandoning the Major! Only `ownCapturedGain` (actual material captured on THIS ply!) offsets it!
-    // 2. Even when trapped (`!hasSafeMajorEscape()`) or for non-Major pieces, fix recapture double-counting:
-    //    if `activeOppCapture` landed on a square defended by `side`, skipping the recapture to
-    //    counter-capture elsewhere leaves opponent keeping the FULL value of the captured piece!
-    const rawCounterCaptureGain = activeOppCaptureGivesCheck
-      ? 0
-      : computeCounterCaptureGainAfterOppCapture(
-          nb,
-          nh,
-          activeOppCapture,
-          side,
-          opp,
-          state.board,
-        );
-
-    const computeEffectiveNetLoss = (
-      replyLoss: number,
-      allowNextPlyCounter: boolean,
-    ): number => {
-      const lossAfterOwnCap = Math.max(0, replyLoss - ownCapturedGain);
-      if (
-        !allowNextPlyCounter ||
-        rawCounterCaptureGain <= 0 ||
-        !activeOppCapture
-      ) {
-        return lossAfterOwnCap;
-      }
-      const capTarget = nb[activeOppCapture.toRow]?.[activeOppCapture.toCol];
-      const squareDefendedBySide = isSquareAttackedBy(
-        nb,
-        activeOppCapture.toRow,
-        activeOppCapture.toCol,
-        side,
-      );
-      if (squareDefendedBySide && capTarget && capTarget.side === side) {
-        // Skipping recapture to take on another square loses the full captureValue of `capTarget`
-        // (plus any opponent promotion board-value gain) instead of the recaptured SEE!
-        const fullTargetVal = getCaptureValue(
-          capTarget.type,
-          capTarget.promoted,
-        );
-        const oppPromoGain =
-          activeOppCapture.promote && activeOppCapture.fromRow !== undefined
-            ? Math.max(
-                0,
-                getBoardValue(activeOppCapture.pieceType, true) -
-                  getBoardValue(activeOppCapture.pieceType, false),
-              )
-            : 0;
-        const fullNoRecaptureLoss = Math.max(
-          replyLoss,
-          fullTargetVal + oppPromoGain,
-        );
-        const counterLineLoss = Math.max(
-          0,
-          fullNoRecaptureLoss - ownCapturedGain - rawCounterCaptureGain,
-        );
-        return Math.min(lossAfterOwnCap, counterLineLoss);
-      }
-      return Math.max(0, replyLoss - ownCapturedGain - rawCounterCaptureGain);
-    };
-
-    const allowMajorNextPlyCounter = rawTriggersMajorCrisis
-      ? !hasSafeMajorEscape()
-      : true;
-    const netMajorLoss = computeEffectiveNetLoss(
-      verifiedThreat.maxMajorSee,
-      allowMajorNextPlyCounter,
+    const netRes = computeSafetyGateNetBlunder(
+      state, m, nb, nh, side, opp, ownCapturedGain, movedIsKnightOrLance,
+      verifiedThreat, effectiveKlThreat, rawTriggersMajorCrisis,
+      rawTriggersHighValueBlunder, rawTriggersKnightLanceBlunder,
+      majorCrisisThreshold, highValueThreshold, knightLanceThreshold,
+      hasSafeMajorEscape,
     );
-    const netAnyLoss = computeEffectiveNetLoss(
-      verifiedThreat.maxAnySee,
-      allowMajorNextPlyCounter,
-    );
-    // Fix ②.1: NEVER set allowNextPlyCounter=true blindly for Knights/Lances!
-    // Block speculative counter-capture math whenever the Lance/Knight itself is walked into
-    // capture (e.g. `53. ▲９八香 → 54. △同龍馬`), captured by an enemy Major/Promoted Major,
-    // paired with a Major/G/S crisis, or lacking a real counter-capture of equal/greater value.
-    const klSqCheck = effectiveKlThreat.sq ?? [m.toRow, m.toCol];
-    const klMovedIntoCapture = Boolean(
-      movedIsKnightOrLance &&
-        klSqCheck[0] === m.toRow &&
-        klSqCheck[1] === m.toCol,
-    );
-    const klCapturedByMajor = Boolean(
-      effectiveKlThreat.bestCap &&
-        (effectiveKlThreat.bestCap.pieceType === 'R' ||
-          effectiveKlThreat.bestCap.pieceType === 'B'),
-    );
-    const klCounterGain =
-      !rawTriggersKnightLanceBlunder ||
-      klMovedIntoCapture ||
-      klCapturedByMajor ||
-      effectiveKlThreat.givesCheck
-        ? 0
-        : activeOppCapture === effectiveKlThreat.bestCap
-          ? rawCounterCaptureGain
-          : computeCounterCaptureGainAfterOppCapture(
-              nb,
-              nh,
-              effectiveKlThreat.bestCap,
-              side,
-              opp,
-              state.board,
-            );
-    const allowKlNextPlyCounter =
-      !klMovedIntoCapture &&
-      !klCapturedByMajor &&
-      !rawTriggersMajorCrisis &&
-      !rawTriggersHighValueBlunder &&
-      klCounterGain >= effectiveKlThreat.see;
-    const netKlLoss = computeEffectiveNetLoss(
-      effectiveKlThreat.see,
-      allowKlNextPlyCounter,
-    );
-    const triggersMajorCrisis =
-      rawTriggersMajorCrisis && netMajorLoss >= majorCrisisThreshold;
-    const triggersHighValueBlunder =
-      rawTriggersHighValueBlunder && netAnyLoss >= highValueThreshold;
-    const triggersKnightLanceBlunder =
-      rawTriggersKnightLanceBlunder && netKlLoss >= knightLanceThreshold;
-
-    const klSq = effectiveKlThreat.sq ?? [m.toRow, m.toCol];
-    const klOnSameSquareAsMajor = Boolean(
-      verifiedThreat.bestMajorCapture &&
-        verifiedThreat.bestMajorCapture.toRow === klSq[0] &&
-        verifiedThreat.bestMajorCapture.toCol === klSq[1],
-    );
-    const klOnSameSquareAsAnyThreat = Boolean(
-      verifiedThreat.threatenedSquare &&
-        verifiedThreat.threatenedSquare[0] === klSq[0] &&
-        verifiedThreat.threatenedSquare[1] === klSq[1],
-    );
-    const baseWorstLoss = rawTriggersMajorCrisis
-      ? Math.max(netMajorLoss, netAnyLoss)
-      : rawTriggersHighValueBlunder
-        ? netAnyLoss
-        : netKlLoss;
-    const extraKlCompoundLoss =
-      triggersKnightLanceBlunder &&
-      (triggersMajorCrisis || triggersHighValueBlunder) &&
-      !klOnSameSquareAsMajor &&
-      !klOnSameSquareAsAnyThreat
-        ? Math.round(netKlLoss * 0.85)
-        : 0;
-    const netBlunderLoss =
-      Math.max(baseWorstLoss, netKlLoss) + extraKlCompoundLoss;
-
-    if (
-      !triggersMajorCrisis &&
-      !triggersHighValueBlunder &&
-      !triggersKnightLanceBlunder
-    ) {
-      return; // Winning or equal net exchange (e.g. +1050 Rook vs -950 Bishop -> netBlunderLoss = 0)!
-    }
+    if (!netRes) return;
+    const {
+      activeOppCapture,
+      triggersMajorCrisis,
+      triggersHighValueBlunder,
+      triggersKnightLanceBlunder,
+      netBlunderLoss,
+    } = netRes;
 
     // Direct refutation check against `activeOppCapture` (e.g. `105. ▲５三桂成 [王手]`):
     // When facing a Major-piece crisis (`maxMajorSee >= 360`), NEVER trust an unverified
     // `createdTsumero` flag or a timed-out `isPracticalTsumeroMove` — verify directly that
     // `side` actually has an immediate forced mate right AFTER `activeOppCapture`!
-    const hasImmediateMateAfterOppCapture = (): boolean => {
-      const oppCap = activeOppCapture;
-      if (!oppCap) return false;
-      const {board: afterCapB, hands: afterCapH} = applyMoveRaw(
-        nb,
-        nh,
-        oppCap,
-        opp,
+    const hasImmediateMateAfterOppCapture = (): boolean =>
+      hasSafetyGateMateAfterOppCapture(
+        state, nb, nh, side, opp, activeOppCapture, difficulty, tsumeroDeadline, isCancelled,
       );
-      if (isInCheck(afterCapB, side)) {
-        // Opponent's capture gave check (like `▲５三桂成 [王手]`) — we must evade check,
-        // so only immediate counter-mate evasion could justify sacrificing a Rook!
-        return Boolean(findOnePlyMate(afterCapB, afterCapH, side));
-      }
-      if (findOnePlyMate(afterCapB, afterCapH, side)) return true;
-      const remCapMs = tsumeroDeadline - performance.now();
-      if (difficulty !== 'beginner' && remCapMs > 1.5 && !isCancelled()) {
-        const afterCapState: ShogiState = {
-          ...state,
-          board: afterCapB,
-          hands: afterCapH,
-          turn: side,
-          resolution: {type: 'ONGOING'},
-        };
-        const m3 = findForcedMate(afterCapState, {
-          minPlies: 3,
-          maxPlies: 3,
-          maxTimeMs: Math.min(3.5, remCapMs),
-          maxNodes: 750,
-        });
-        if (m3.hasMate) return true;
-      }
-      return false;
-    };
 
     // Pruning ④ — Strict Threat Exemption:
     // ONLY forced mate (`entry.score >= 15000`), proven Hisshi, or a genuine practical tsumero
