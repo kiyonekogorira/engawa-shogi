@@ -5942,6 +5942,7 @@ export async function chooseAIMoveAsync(
 
   let bestCompletedScored: RootScoredMove[] = [];
   let completedDepth = 0;
+  const prevDepthScoreByKey = new Map<string, number>();
   let lastYieldMs = performance.now();
 
   {
@@ -6078,6 +6079,15 @@ export async function chooseAIMoveAsync(
             }
           }
 
+          if (isFailLow && depth >= 2) {
+            const prevScore = prevDepthScoreByKey.get(moveKey);
+            if (prevScore !== undefined) {
+              const failLowCap =
+                Math.abs(alpha) <= MATE_SCORE_GUARD ? alpha - 1 : alpha;
+              score = Math.min(prevScore, failLowCap);
+            }
+          }
+
           let pendingCheckBonus = 0;
           if (
             rootBiasW.rootCheckBonus > 0 &&
@@ -6138,6 +6148,13 @@ export async function chooseAIMoveAsync(
           );
           bestCompletedScored = iterScored;
           completedDepth = depth;
+          prevDepthScoreByKey.clear();
+          for (let j = 0; j < iterScored.length; j++) {
+            prevDepthScoreByKey.set(
+              getDefenseMoveKey(iterScored[j].move),
+              iterScored[j].score,
+            );
+          }
           rootTTBestKey = getDefenseMoveKey(iterScored[0].move);
           storeTT(
             activeTTTable,
@@ -6838,6 +6855,7 @@ export function chooseAIMove(
 
   let scored: RootScoredMove[] = [];
   let completedDepth = 0;
+  const prevDepthScoreByKey = new Map<string, number>();
 
   {
     if (engineOpts.useEnhancedSearch) {
@@ -6963,6 +6981,14 @@ export function chooseAIMove(
               break;
             }
           }
+          if (isFailLow && depth >= 2) {
+            const prevScore = prevDepthScoreByKey.get(moveKey);
+            if (prevScore !== undefined) {
+              const failLowCap =
+                Math.abs(alpha) <= MATE_SCORE_GUARD ? alpha - 1 : alpha;
+              val = Math.min(prevScore, failLowCap);
+            }
+          }
           let pendingCheckBonus = 0;
           if (
             rootBiasW.rootCheckBonus > 0 &&
@@ -7001,6 +7027,13 @@ export function chooseAIMove(
           );
           scored = iterScored;
           completedDepth = depth;
+          prevDepthScoreByKey.clear();
+          for (let j = 0; j < iterScored.length; j++) {
+            prevDepthScoreByKey.set(
+              getDefenseMoveKey(iterScored[j].move),
+              iterScored[j].score,
+            );
+          }
           storeTT(
             activeTTTable,
             rootHash,
