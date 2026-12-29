@@ -3898,11 +3898,12 @@ function applyRootAntiBlunderAndVariety(
     }
 
     if (see < -FREE_PAWN_SEE_THRESHOLD && !isTacticalException) {
-      // Allow a deep-search-verified tactical sacrifice ONLY for master at depth >= 3
-      // when it beats the best solid move by a decisive tactical margin (and drops must give check)
+      // Allow a deep-search-verified tactical sacrifice for intermediate/master at depth >= 3
+      // ONLY when not fail-low and beating the best solid move by a decisive margin (drops must give check)
       let isValidatedDeepTactic = false;
       if (
-        difficulty === 'master' &&
+        difficulty !== 'beginner' &&
+        !entry.isFailLow &&
         useEnhancedSearch &&
         completedDepth >= 3 &&
         bestSolidScore > -Infinity &&
