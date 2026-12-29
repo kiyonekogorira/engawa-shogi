@@ -5108,7 +5108,7 @@ export function buildAltCandidateNoteJa(
   const chosenKey = getDefenseMoveKey(chosenMove);
 
   let picked: {entry: RootScoredMove; reason: string} | null = null;
-  const scanLimit = Math.min(scored.length, 10);
+  const scanLimit = Math.min(scored.length, 6);
   for (let i = 0; i < scanLimit; i++) {
     const e = scored[i];
     const k = getDefenseMoveKey(e.move);
@@ -5133,7 +5133,11 @@ export function buildAltCandidateNoteJa(
         break;
       }
       if (rs.selfBlockRisk && !rs.selfBlockConstructive) {
-        picked = {entry: e, reason: '味方の大駒の道を塞ぎそう'};
+        const g = rs.blockedMajorGlyphs[0];
+        picked = {
+          entry: e,
+          reason: g ? `味方${g}の利きを遮りそう` : '味方の大駒の利きを遮りそう',
+        };
         break;
       }
     }
@@ -5977,6 +5981,7 @@ export function generateAutonomousPieceProposals(
           partners: string[];
           reasonJa: string;
           file: number;
+          isRealTrap: boolean;
         } | null = null;
         for (let em = 0; em < enemyMajorsBefore.length; em++) {
           const maj = enemyMajorsBefore[em];
@@ -5992,6 +5997,7 @@ export function generateAutonomousPieceProposals(
               partners: findPartnerGlyphsAttackingSquare(board, maj.r, maj.c, toR, toC, 2),
               reasonJa: `敵${maj.glyph}を捕獲して制圧`,
               file: 9 - maj.c,
+              isRealTrap: true,
             };
             break;
           }
@@ -6057,6 +6063,7 @@ export function generateAutonomousPieceProposals(
                     ? `${p0}と挟み撃ちで敵${maj.glyph}を圧迫`
                     : `敵${maj.glyph}を圧迫して封じる`,
                 file: 9 - maj.c,
+                isRealTrap: (attacksMaj && shrunk) || (shrunk && escAfter <= 1),
               };
             }
           }
@@ -6070,7 +6077,9 @@ export function generateAutonomousPieceProposals(
             bestTrapInfo.reasonJa,
             [bestTrapInfo.file],
           );
-          addMaximId('rook_trap_enemy_major');
+          if (bestTrapInfo.isRealTrap) {
+            addMaximId('rook_trap_enemy_major');
+          }
         }
       }
 
@@ -6429,7 +6438,9 @@ export function generateAutonomousPieceProposals(
               isCastleStep,
           );
         }
-        if (discoveredHangRisk) addMaximId('gold_no_floating');
+        if (discoveredHangRisk && (m.pieceType === 'G' || m.pieceType === 'S')) {
+          addMaximId('gold_no_floating');
+        }
         if (m.pieceType === 'B' && !promotedAfter && (toC === 0 || toC === 8) && evaluateEdgeBishopTrapWarning(board, toR, toC, side) < 0) {
           addMaximId('bishop_edge_trap_warn');
         }
