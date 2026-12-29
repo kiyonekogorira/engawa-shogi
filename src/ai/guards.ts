@@ -3521,8 +3521,24 @@ function applyAntiStallingAndFreeCaptureGuard(
     return scored;
   }
 
-  // If the capture is clearly better statically (or wasn't even inferior when ignoring a free major/general piece!)
   const isMajorFreeCap = bestCapSee >= GOLD_SILVER_HANG_THRESHOLD;
+  // 既に探索（PVS + qSearch）が検証済み（確定値または alpha 未満が証明された fail-low）で
+  // 安全なトップ手より明確に劣っている駒取りは、0 手目の静的評価（capStatic）で上書きしない。
+  // 候補外（!existingCap）やトップ手が SEE 悪手・僅差のときのみタダ取り漏れを救う。
+  if (
+    existingCap &&
+    existingCap !== topEntry &&
+    !topEntry.isSeeBlunder &&
+    topEntry.rawSearchScore !== undefined &&
+    existingCap.rawSearchScore !== undefined
+  ) {
+    const maxAllowedRawGap = isMajorFreeCap ? 150 : 80;
+    if (existingCap.rawSearchScore < topEntry.rawSearchScore - maxAllowedRawGap) {
+      return scored;
+    }
+  }
+
+  // If the capture is clearly better statically (or wasn't even inferior when ignoring a free major/general piece!)
   if (capStatic >= topStatic - (isMajorFreeCap ? 260 : 80)) {
     const promotedScore = Math.max(topEntry.score + 85, capStatic);
     if (existingCap) {
