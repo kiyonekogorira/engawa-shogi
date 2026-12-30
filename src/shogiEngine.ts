@@ -93,6 +93,8 @@ export interface AdoptedProposalInfo {
   matchedMaximTitlesJa?: string[];
   /** Resolved weight multiplier from user's Piece Maxim settings (internal King arbitration only). */
   maximWeightMultiplier?: number;
+  /** ユーザーが設定した注意（risk）系格言の重み倍率（有効な注意格言が一致した場合のみ付与、内部判定用） */
+  maximRiskWeightMultiplier?: number;
   /** フェーズ5 (R5-4): 駒の自立モード専用。選ばれた手以外の惜しかった次善手と見送り理由（数値なし1行）。 */
   altCandidateNoteJa?: string;
   /** True when all matched maxims on this proposal were explicitly disabled by the user. */

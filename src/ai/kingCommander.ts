@@ -48,7 +48,6 @@ import {
   getCaptureValue,
   getMoveKey as getDefenseMoveKey,
   getLegalMoves,
-  hasAnyLegalMove,
   inBounds,
   isInCheck,
   isInPromotionZone,
@@ -321,7 +320,7 @@ export interface MaximPushDecision {
   readingHolds: boolean;
   /** Internal PVS tolerance gap (cp) — NEVER exposed in player-facing Japanese text. */
   allowedGapCp: number;
-  /** Actual PVS gap vs best non-risky baseline move (cp). */
+  /** Actual PVS gap vs best non-mate search baseline move (cp). */
   pvGapCp: number;
   /** True when `defenseStyle` castle posture specifically held back a mild sacrifice or risky move. */
   heldByCastle: boolean;
@@ -424,7 +423,7 @@ function doesProposalFitKingPosture(
 export function evaluateMaximPushEligibility(
   moveProp: AdoptedProposalInfo,
   rawBase: number,
-  bestNonRiskySearchScore: number,
+  bestNonMateSearchScore: number,
   entry: RootScoredMove,
   factors: CommanderContextFactors,
   mode: KingCommanderMode,
@@ -439,9 +438,9 @@ export function evaluateMaximPushEligibility(
     moveProp.matchedMaximIds && moveProp.matchedMaximIds.length > 0,
   );
   const resolvedDefense: AIDefenseTactic = riskTolerance.defenseStyle ?? 'auto';
-  const hasBaseline = bestNonRiskySearchScore > -MATE_SCORE_GUARD;
+  const hasBaseline = bestNonMateSearchScore > -MATE_SCORE_GUARD;
   const pvGapCp = hasBaseline
-    ? Math.max(0, bestNonRiskySearchScore - rawBase)
+    ? Math.max(0, bestNonMateSearchScore - rawBase)
     : 0;
 
   // Hard stop: collapsing into a losing mate or flagged SEE blunder never pushes
@@ -697,7 +696,8 @@ function formatProspectiveRiskNoteJa(
 
   const head = clauses.slice(0, 2).join('・');
   if (decision?.heldByCastle) {
-    return `${head}（${castleNoteJa ?? '囲い重視'}で見送り）`;
+    // 採用済み本手に付いた場合でも「指したのに見送り」と矛盾しない表現にする
+    return `${head}（${castleNoteJa ?? '囲い重視'}・要注意）`;
   }
   if (
     riskSignals.selfBlockRisk &&
@@ -5167,11 +5167,12 @@ export function resolveAdoptedProposalForMove(
     if (thinkingMode === 'piece_autonomy') {
       return {...matched, thinkingMode: 'piece_autonomy'};
     }
-    // Restored classic `玉司令・駒連携`: never leak `知恵帳` or prospective risk metadata!
+    // クラシック版「玉司令・駒連携」では知恵帳および事前リスク情報を出力しない
     const {
       matchedMaximIds: _mIds,
       matchedMaximTitlesJa: _mTitles,
       maximWeightMultiplier: _mWeight,
+      maximRiskWeightMultiplier: _mRiskWeight,
       allMatchedMaximsDisabled: _mDisabled,
       riskSignals: _rs,
       riskNoteJa: _rn,
@@ -5182,6 +5183,7 @@ export function resolveAdoptedProposalForMove(
     void _mIds;
     void _mTitles;
     void _mWeight;
+    void _mRiskWeight;
     void _mDisabled;
     void _rs;
     void _rn;
@@ -6570,10 +6572,16 @@ export function generateAutonomousPieceProposals(
         matchedMaximEntries.length > 0
           ? maximEff.activeTitlesJa
           : [];
-      const adjustedScore =
+      // 肯定系格言の倍率のみを基礎スコアへ反映し、リスク系格言が有効な場合は提案スコアを減衰させる
+      let adjustedScore =
         maximEff.totalMatchedCount > 0 && maximEff.hasAnyEnabled
           ? Math.round(totalScore * (1 + (maximEff.weightMultiplier - 1) * 0.4))
           : totalScore;
+      if (maximEff.riskWeightMultiplier > 0) {
+        adjustedScore = Math.round(
+          adjustedScore / (1 + 0.25 * maximEff.riskWeightMultiplier),
+        );
+      }
       const riskNoteJa = formatProspectiveRiskNoteJa(riskSignals, proposerLabel);
 
       proposal = {
@@ -6599,6 +6607,9 @@ export function generateAutonomousPieceProposals(
           : maximEff.hasAnyEnabled
             ? {maximWeightMultiplier: maximEff.weightMultiplier}
             : {}),
+        ...(maximEff.riskWeightMultiplier > 0
+          ? {maximRiskWeightMultiplier: maximEff.riskWeightMultiplier}
+          : {}),
         riskSignals,
         ...(riskNoteJa ? {riskNoteJa} : {}),
       };
@@ -9700,29 +9711,7 @@ function evaluatePieceEffectiveWork(
       }
     }
   } else {
-    // Silver, Knight, Pawn, and promoted minors (`+P`, `+S`, `+N`, `+L`)
-    // Opposite-Wing Edge Knight (`△９三桂`) & Isolated High-Jumping Knight (opening/middlegame only; pruned in purified endgame!)
-    if (!isEndgamePurified && piece.type === 'N' && !piece.promoted) {
-      if (
-        endgameFactor < 0.7 &&
-        (c === 0 || c === 8) &&
-        !hasGenuineEdgeKnightPurpose(board, r, c, side, ownKing, oppKing)
-      ) {
-        disciplineDelta -= 65;
-      } else {
-        const highKnightPen = evaluateStaticIsolatedHighKnightPenalty(
-          board,
-          hands,
-          r,
-          c,
-          side,
-          oppKing,
-        );
-        if (highKnightPen < 0) {
-          disciplineDelta += highKnightPen;
-        }
-      }
-    }
+    // （Phase B-4b-3: 端桂・孤立高跳桂の探索葉静的減点は A/B 実測により悪化なし・勝率向上のため削除）
 
     if (isBreakthroughMode && !isEndgamePurified) {
       const onTargetSector = isTargetCol || distFocus <= 2;
@@ -10398,56 +10387,12 @@ interface MovePurposeAutonomyContext {
   safeRookBreakCols: Set<number>;
   infiltratedFollowThroughBonusByKey: Map<string, number>;
   infiltratedBack2SilverSquares: Set<number>;
-  hasCloserKingDirectedMajorDrop: boolean;
   proposalPlan?: PieceProposalPlan | null;
-  bestNonRiskySearchScore: number;
+  bestNonMateSearchScore: number;
   riskTolerance: CommanderRiskTolerance;
   tacticalBias: AITacticalFocus;
   isPieceAutonomyMode: boolean;
   options?: ChooseAIMoveOptions;
-}
-
-
-/**
- * Checks whether a dropped Rook or Bishop on `(r, c)` in `boardAfter` immediately
- * attacks an enemy Major (`R`/`B`/`+R`/`+B`) or an undefended Gold/Silver/promoted minor (`>= 450`).
- */
-function majorDropAttacksMajorOrUndefendedGeneral(
-  boardAfter: Board,
-  r: number,
-  c: number,
-  type: 'R' | 'B',
-  side: Side,
-): boolean {
-  const opp = oppositeSide(side);
-  const dirs = type === 'R' ? ORTHO_DIRS : DIAG_DIRS;
-  for (let d = 0; d < 4; d++) {
-    const dr = dirs[d][0];
-    const dc = dirs[d][1];
-    let rr = r + dr;
-    let cc = c + dc;
-    while (inBounds(rr, cc)) {
-      const occ = boardAfter[rr][cc];
-      if (occ) {
-        if (occ.side === opp && occ.type !== 'K') {
-          if (occ.type === 'R' || occ.type === 'B') {
-            return true;
-          }
-          if (
-            getBoardValue(occ.type, occ.promoted) >=
-              getBoardValue('S', false) &&
-            !isSquareAttackedBy(boardAfter, rr, cc, opp)
-          ) {
-            return true;
-          }
-        }
-        break;
-      }
-      rr += dr;
-      cc += dc;
-    }
-  }
-  return false;
 }
 
 
@@ -10590,9 +10535,8 @@ function evalAutonomyBacktrackGate(env: AutonomyEvalEnv): {
     safeRookBreakCols,
     infiltratedFollowThroughBonusByKey,
     infiltratedBack2SilverSquares,
-    hasCloserKingDirectedMajorDrop,
     proposalPlan,
-    bestNonRiskySearchScore,
+    bestNonMateSearchScore,
     riskTolerance,
     tacticalBias,
     isPieceAutonomyMode,
@@ -10765,9 +10709,8 @@ function evalAutonomyCampCrisis(env: AutonomyEvalEnv, deltaIn: number): number {
     safeRookBreakCols,
     infiltratedFollowThroughBonusByKey,
     infiltratedBack2SilverSquares,
-    hasCloserKingDirectedMajorDrop,
     proposalPlan,
-    bestNonRiskySearchScore,
+    bestNonMateSearchScore,
     riskTolerance,
     tacticalBias,
     isPieceAutonomyMode,
@@ -11003,9 +10946,8 @@ function evalAutonomyTextbookTesuji(
     safeRookBreakCols,
     infiltratedFollowThroughBonusByKey,
     infiltratedBack2SilverSquares,
-    hasCloserKingDirectedMajorDrop,
     proposalPlan,
-    bestNonRiskySearchScore,
+    bestNonMateSearchScore,
     riskTolerance,
     tacticalBias,
     isPieceAutonomyMode,
@@ -11107,9 +11049,8 @@ function evalAutonomyDropPurpose(
     safeRookBreakCols,
     infiltratedFollowThroughBonusByKey,
     infiltratedBack2SilverSquares,
-    hasCloserKingDirectedMajorDrop,
     proposalPlan,
-    bestNonRiskySearchScore,
+    bestNonMateSearchScore,
     riskTolerance,
     tacticalBias,
     isPieceAutonomyMode,
@@ -11176,129 +11117,16 @@ function evalAutonomyDropPurpose(
         }
       }
     }
-
-    // Sharpen #4 — Hand-Gold/Silver vs Enemy Tokin/成香/成桂 Straight-Trade Discipline
-    // (`85. ▲１六金打 → 86. △同と金 → 87. ▲同歩` 型):
-    // Standard material SEE treats Gold(560) vs Tokin(~530) as nearly even, missing the massive
-    // Shogi hand-value swing (opponent gains Gold/Silver in hand while we only gain Pawn/Lance/Knight!).
-    if (
-      (move.pieceType === 'G' || move.pieceType === 'S') &&
-      !givesCheck &&
-      entry.score < 12000
-    ) {
-      const dropDistOwn = ownKing
-        ? Math.max(
-            Math.abs(move.toRow - ownKing[0]),
-            Math.abs(move.toCol - ownKing[1]),
-          )
-        : 9;
-      const dropAttackers = findCheckingSquares(
-        boardAfter,
-        move.toRow,
-        move.toCol,
-        opp,
-      );
-      let worstTradePen = 0;
-      let urgentOwnKingShield = false;
-      let checkedOnePlyMateBefore: boolean | null = null;
-
-      for (let ai = 0; ai < dropAttackers.length; ai++) {
-        const [attR, attC] = dropAttackers[ai];
-        const attP = boardAfter[attR]?.[attC];
-        if (
-          !attP ||
-          attP.side !== opp ||
-          !attP.promoted ||
-          (attP.type !== 'P' && attP.type !== 'L' && attP.type !== 'N')
-        ) {
-          continue;
-        }
-
-        // Verify the promoted minor can legally capture our dropped Gold/Silver (not pinned)
-        const testTradeCap: ShogiMove = {
-          isDrop: false,
-          fromRow: attR,
-          fromCol: attC,
-          toRow: move.toRow,
-          toCol: move.toCol,
-          pieceType: attP.type,
-          promote: false,
-          captured: boardAfter[move.toRow][move.toCol],
-        };
-        const {board: afterTradeCapB} = applyMoveRaw(
-          boardAfter,
-          handsAfter,
-          testTradeCap,
-          opp,
-        );
-        if (isInCheck(afterTradeCapB, opp)) continue;
-
-        // Exemption: urgently shielding `ownKing` within Chebyshev <= 2 where the Tokin/成香/成桂
-        // directly threatens immediate check/mate against `ownKing`!
-        if (ownKing !== null && dropDistOwn <= 2) {
-          const attDistOwn = Math.max(
-            Math.abs(attR - ownKing[0]),
-            Math.abs(attC - ownKing[1]),
-          );
-          if (attDistOwn <= 2) {
-            const threatensKingRing =
-              isPieceAtSquareAttackingTarget(
-                boardBefore,
-                attR,
-                attC,
-                ownKing[0],
-                ownKing[1],
-              ) ||
-              countPieceKingRingAttacks(
-                boardBefore,
-                attR,
-                attC,
-                attP.type,
-                true,
-                opp,
-                ownKing,
-              ) > 0;
-            if (threatensKingRing) {
-              urgentOwnKingShield = true;
-              break;
-            }
-          }
-          if (checkedOnePlyMateBefore === null) {
-            checkedOnePlyMateBefore =
-              findOnePlyMate(boardBefore, state.hands, opp) !== null;
-          }
-          if (checkedOnePlyMateBefore) {
-            urgentOwnKingShield = true;
-            break;
-          }
-        }
-
-        const pen =
-          attP.type === 'P'
-            ? move.pieceType === 'G'
-              ? -85
-              : -80
-            : move.pieceType === 'G'
-              ? -75
-              : -65;
-        if (pen < worstTradePen) {
-          worstTradePen = pen;
-        }
-      }
-
-      if (!urgentOwnKingShield && worstTradePen < 0) {
-        delta += worstTradePen;
-      }
-    }
+    // （Phase B-4b-2: 金銀とと金直交換の静的減点は A/B 実測で悪化なしのため探索判断へ統合削除）
   }
 
   // （Phase B: Group ①.5 隅角打ペナルティは eval.ts 側へ一本化済み・10局実測で1回/師範0回）
-
-  // Upgrade 2B: Distant Major-Drop (`飛車・角打ち`) Discipline (`60. △７九角打` vs `60. △３九角打`)
+  // （Phase B-4b-2: 遠方大駒打の事後静的減点は A/B 実測で悪化なしのため削除し、玉周辺大駒打ち加点のみ維持）
   if (
     move.isDrop &&
     (move.pieceType === 'R' || move.pieceType === 'B') &&
-    oppKing !== null
+    oppKing !== null &&
+    distOpp <= 4
   ) {
     const majorRingHits = countMajorKingRingControl(
       boardAfter,
@@ -11308,65 +11136,13 @@ function evalAutonomyDropPurpose(
       false,
       oppKing,
     );
-    if (distOpp >= 5) {
-      const interceptsOwnKingSlider =
-        evaluateLineBlockDrop(
-          boardBefore,
-          move.toRow,
-          move.toCol,
-          side,
-          ownKing,
-        ) >= 72;
-      const coversAttackedOwnKingRing = Boolean(
-        ownDefBefore.threatenedRingSquares.length > 0 &&
-          countMajorSquareCoverage(
-            boardAfter,
-            move.toRow,
-            move.toCol,
-            move.pieceType,
-            false,
-            ownDefBefore.threatenedRingSquares,
-          ) > 0,
-      );
-      const challengesIntruderNearOwnKing = Boolean(
-        intrudingMajorsBefore.length > 0 &&
-          countMajorSquareCoverage(
-            boardAfter,
-            move.toRow,
-            move.toCol,
-            move.pieceType,
-            false,
-            intrudingMajorsBefore,
-          ) > 0,
-      );
-      const defendsOwnKingDrop =
-        interceptsOwnKingSlider ||
-        coversAttackedOwnKingRing ||
-        challengesIntruderNearOwnKing;
-      const tacticalMajorDropExempt =
-        givesCheck ||
-        Boolean(entry.createdTsumero) ||
-        entry.score >= 12000 ||
-        majorDropAttacksMajorOrUndefendedGeneral(
-          boardAfter,
-          move.toRow,
-          move.toCol,
-          move.pieceType,
-          side,
-        );
-      if (!defendsOwnKingDrop && !tacticalMajorDropExempt) {
-        const extraCloserPen =
-          isAttackDirective && hasCloserKingDirectedMajorDrop ? 20 : 0;
-        delta -= 75 + extraCloserPen;
-      }
-    } else if (
-      distOpp <= 4 &&
+    if (
       majorRingHits > 0 &&
       see >= 0 &&
       movedSeeLoss < MINOR_KL_HANG_THRESHOLD &&
       zeroPurposeBacktrackPen === 0
     ) {
-      // King-Directed Major-Drop Bonus (`+35`) when dropping safely onto a square whose ray hits enemyKing's 8-ring
+      // 相手玉 8 近傍へ効く安全な大駒打ちへの加点（+35）
       delta += 35;
     }
   }
@@ -11446,9 +11222,8 @@ function evalAutonomyKingSafety(
     safeRookBreakCols,
     infiltratedFollowThroughBonusByKey,
     infiltratedBack2SilverSquares,
-    hasCloserKingDirectedMajorDrop,
     proposalPlan,
-    bestNonRiskySearchScore,
+    bestNonMateSearchScore,
     riskTolerance,
     tacticalBias,
     isPieceAutonomyMode,
@@ -12077,9 +11852,8 @@ function evalAutonomyEndgameEngagement(
     safeRookBreakCols,
     infiltratedFollowThroughBonusByKey,
     infiltratedBack2SilverSquares,
-    hasCloserKingDirectedMajorDrop,
     proposalPlan,
-    bestNonRiskySearchScore,
+    bestNonMateSearchScore,
     riskTolerance,
     tacticalBias,
     isPieceAutonomyMode,
@@ -12087,22 +11861,9 @@ function evalAutonomyEndgameEngagement(
   } = ctx;
   let delta = deltaIn;
   // --------------------------------------------------------------------------
-  // 6. PHASE-ALIGNED BREAKTHROUGH / ENDGAME CONVERGENCE & PIECE ENGAGEMENT
-  //    (No duplicate static penalties for edge-Knight or self-blocked edge-Bishop!)
+  // 6. 局面に応じた突破・終盤収束・駒参加の評価
+  // （Phase B-4b-3: 敵陣1段目銀不成 -65 および端角警告 -28..-42 の事後減点は A/B 実測に基づき削除）
   // --------------------------------------------------------------------------
-  // Axiom 3 (`敵陣1段目の銀は成り` — Fixes `79. ▲３一銀不成`):
-  // An unpromoted Silver on enemy rank 1 has ZERO forward moves and only 2 rear diagonals,
-  // whereas Promoted Silver (`成銀`) is almost universally superior (exempt ONLY if immediate checkmate!).
-  if (
-    !move.isDrop &&
-    move.pieceType === 'S' &&
-    !move.promote &&
-    !fromPieceBefore?.promoted &&
-    move.toRow === (side === 'SENTE' ? 0 : 8) &&
-    hasAnyLegalMove(boardAfter, handsAfter, opp, true)
-  ) {
-    delta -= 65;
-  }
 
   // Opening / Middlegame Breakthrough & Development Heuristics (pruned cleanly in purified endgame!)
   const isHorizontalUnpromotedRookSwing = Boolean(
@@ -12137,27 +11898,6 @@ function evalAutonomyEndgameEngagement(
     !move.promote &&
     !fromPieceBefore?.promoted &&
     isEdgeBishopForwardSelfBlocked(boardAfter, move.toRow, move.toCol, side);
-  if (
-    move.pieceType === 'B' &&
-    !move.promote &&
-    !fromPieceBefore?.promoted &&
-    !move.captured &&
-    !givesCheck &&
-    !entry.createdTsumero &&
-    entry.score < 12000 &&
-    directive.mode !== 'defend' &&
-    (move.toCol === 0 || move.toCol === 8)
-  ) {
-    const edgeBishopTrapWarn = evaluateEdgeBishopTrapWarning(
-      boardAfter,
-      move.toRow,
-      move.toCol,
-      side,
-    );
-    if (edgeBishopTrapWarn < 0) {
-      delta += edgeBishopTrapWarn;
-    }
-  }
   let isRookBreak = false;
 
   if (!isEndgamePurified) {
@@ -13023,7 +12763,7 @@ function evalAutonomyEndgameEngagement(
       const pushDecision = evaluateMaximPushEligibility(
         moveProp,
         rawBaseForRisk,
-        bestNonRiskySearchScore,
+        bestNonMateSearchScore,
         entry,
         factorsForRisk,
         directive.mode,
@@ -13037,6 +12777,14 @@ function evalAutonomyEndgameEngagement(
       const maximWeightMul = maximSuppressed
         ? 0
         : clampNumber(moveProp.maximWeightMultiplier ?? 1.0, 0.5, 1.45);
+      // リスク系格言が一致している場合は採用時の正増幅を抑え、不採用時のペナルティを強める
+      const maximRiskMul = clampNumber(
+        moveProp.maximRiskWeightMultiplier ?? 0,
+        0,
+        1.45,
+      );
+      const riskDampen =
+        maximRiskMul > 0 ? 1 / (1 + 0.30 * maximRiskMul) : 1.0;
 
       // フェーズ5 (R5-3): 中期の作戦メモリによる穏やかな一貫性後押し（実効最大 +7cp、互角帯 40cp 内のみ）
       // 王手・危機時は即リセットし、明確な探索差（>40cp）は決して覆さない。
@@ -13081,32 +12829,20 @@ function evalAutonomyEndgameEngagement(
             const basePropBonus = clampNumber(moveProp.score * 0.55, 4, 40);
             const sacMul =
               rs.seeRisk === 'mild_sac' ? riskTolerance.sacBonusMul : 1.0;
-            delta += Math.round(basePropBonus * sacMul * maximWeightMul);
+            delta += Math.round(
+              basePropBonus * sacMul * maximWeightMul * riskDampen,
+            );
             if (moveProp.partnerLabels.length >= 1 && moveProp.categories.length >= 2) {
               delta += Math.round(
-                (moveProp.categories.length >= 3 ? 20 : 12) * maximWeightMul,
+                (moveProp.categories.length >= 3 ? 20 : 12) *
+                  maximWeightMul *
+                  riskDampen,
               );
             }
           }
         } else {
-          // Cancel sacrifice/proposal bonus and apply calm tactic-fit risk-avoidance penalty inside ±55/±95!
-          let riskPen = 0;
-          if (rs.seeRisk === 'heavy_loss') {
-            riskPen += Math.round(52 * riskTolerance.seePenaltyMul);
-          } else if (rs.seeRisk === 'mild_sac') {
-            riskPen += Math.round(28 * riskTolerance.seePenaltyMul);
-          }
-          if (rs.discoveredHangRisk) {
-            riskPen += Math.round(30 * riskTolerance.hangPenaltyMul);
-          }
-          if (rs.selfBlockRisk) {
-            riskPen += rs.selfBlockConstructive
-              ? factorsForRisk.ownDanger >= 0.5
-                ? 0
-                : Math.round(10 * riskTolerance.selfBlockPenaltyMul)
-              : Math.round(26 * riskTolerance.selfBlockPenaltyMul);
-          }
-          delta -= riskPen;
+          // Phase C: 不採用時はリスクペナルティを課さず +0（見送り＋riskNoteJa/altCandidateNoteJa 表示のみ）
+          void factorsForRisk;
         }
       } else if (
         !maximSuppressed &&
@@ -13115,13 +12851,17 @@ function evalAutonomyEndgameEngagement(
         !entry.isSeeBlunder &&
         see >= -TINY_SEE_TOLERANCE
       ) {
-        // Non-risky Tier 1 or Tier 2 pure-maxim push within near-equal PVS tolerance (`<= 34–40cp` posture-fit)
+        // 互角帯（34〜40cp 以内）における低リスクな Tier 1 / Tier 2 格言の押し上げ（リスク格言一致時は減衰）
         delta += Math.round(
-          clampNumber(moveProp.score * 0.55, 4, 40) * maximWeightMul,
+          clampNumber(moveProp.score * 0.55, 4, 40) *
+            maximWeightMul *
+            riskDampen,
         );
         if (moveProp.partnerLabels.length >= 1 && moveProp.categories.length >= 2) {
           delta += Math.round(
-            (moveProp.categories.length >= 3 ? 20 : 12) * maximWeightMul,
+            (moveProp.categories.length >= 3 ? 20 : 12) *
+              maximWeightMul *
+              riskDampen,
           );
         }
         if (
@@ -13146,6 +12886,8 @@ function evalAutonomyEndgameEngagement(
             riskTolerance.defenseStyleNoteJa,
           );
         }
+      } else if (!pushDecision.eligible) {
+        moveProp.readingHolds = pushDecision.readingHolds;
       }
     }
   } else if (
@@ -13210,9 +12952,8 @@ function evaluateMovePurposeAutonomy(
     safeRookBreakCols,
     infiltratedFollowThroughBonusByKey,
     infiltratedBack2SilverSquares,
-    hasCloserKingDirectedMajorDrop,
     proposalPlan,
-    bestNonRiskySearchScore,
+    bestNonMateSearchScore,
     riskTolerance,
     tacticalBias,
     isPieceAutonomyMode,
@@ -13340,11 +13081,13 @@ function evaluateMovePurposeAutonomy(
 
 
 /**
- * Purpose-Driven Autonomy Root Discipline (`玉司令・駒連携` ONLY):
- * Pre-computes root context once (including Engine 1's Imminent Camp Crisis &
- * 3-Exception Rook-Head Strike filter) and delegates each candidate move to the
- * unified `evaluateMovePurposeAutonomy` helper.
- * Runs STRICTLY when `thinkingMode === 'king_commander'` and BEFORE `applyRootBlunderSafetyGate`.
+ * ルート自律・推薦適用（`king_commander` および `piece_autonomy`）。
+ *
+ * Phase C 改善：
+ * - `evaluateMaximPushEligibility` と互角帯の基準スコアを `bestNonMateSearchScore` に統一
+ * - `piece_autonomy` 不採用時の過剰 `riskPen`（`-26..-108`）を撤去し `+0` 化（見送り理由のみ表示）
+ * - `piece_autonomy` 時は 36手打ち切り（`inspectLimit`）を解除し、37手目以降の互角帯/提案手も漏れなく走査
+ * - 中級の浅い探索で必須となる危機対応・玉安全・駒打基盤（§1〜§5）は共有維持
  */
 export function applyKingCommanderRootAutonomy(
   state: ShogiState,
@@ -13365,16 +13108,51 @@ export function applyKingCommanderRootAutonomy(
     return scored;
   }
 
-  const isAttackDirective =
-    directive.mode === 'breakthrough' || directive.mode === 'all_out';
-  // Audit Fix ④: 100% board-reality phase for `king_commander` (zero ply/moveCount term)
-  const rootPhase = estimateBoardRealityPhase(state.board, state.hands);
+  const isPieceAutonomyMode =
+    (options?.engineOptions?.thinkingMode ?? 'king_commander') ===
+    'piece_autonomy';
 
-  const alignedRook = isAttackDirective
-    ? findAlignedBreakthroughRook(state.board, side, directive, oppKing)
-    : null;
+  // 基準スコアを bestNonMateSearchScore（非 fail-low・非詰み・非 SEE 悪手の最善素点）に統一し、
+  // 2番目の独立した手との差が 150cp を超える「確定優位手（decisiveTopLead）」を判定する
+  let bestNonMateSearchScore = -Infinity;
+  let bestMoveKey = '';
+  for (let i = 0; i < scored.length; i++) {
+    const s = scored[i];
+    if (s.isFailLow || s.isSeeBlunder) continue;
+    const rawS = s.rawSearchScore ?? s.score;
+    if (Math.abs(rawS) <= MATE_SCORE_GUARD) {
+      if (rawS > bestNonMateSearchScore) {
+        bestNonMateSearchScore = rawS;
+        bestMoveKey = getDefenseMoveKey(s.move);
+      }
+    }
+  }
+  let secondBestNonMateSearchScore = -Infinity;
+  if (bestNonMateSearchScore > -MATE_SCORE_GUARD) {
+    for (let i = 0; i < scored.length; i++) {
+      const s = scored[i];
+      // PVS ルート探索では 2番手以降が fail-low（上限値のみ保持）になりやすいため、
+      // isSeeBlunder のみ除外し、上限値ベースで次点スコアを評価する
+      if (s.isSeeBlunder) continue;
+      const rawS = s.rawSearchScore ?? s.score;
+      if (Math.abs(rawS) > MATE_SCORE_GUARD) continue;
+      const k = getDefenseMoveKey(s.move);
+      // 最善手と別 moveKey で同点の手も含めて次点とし、1手のみ突出時は rawS < best の最大値を取る
+      if (rawS < bestNonMateSearchScore || k !== bestMoveKey) {
+        if (rawS > secondBestNonMateSearchScore) {
+          secondBestNonMateSearchScore = rawS;
+        }
+      }
+    }
+  }
+  const decisiveTopLead =
+    secondBestNonMateSearchScore > -MATE_SCORE_GUARD &&
+    bestNonMateSearchScore - secondBestNonMateSearchScore > 150;
 
-  // Reuse the single-pass sensor snapshot attached to `directive` (ZERO duplicate root recomputation!)
+  if (!options?.skipHistoryRecording) {
+    syncRecentPieceHistory(side, state.moveCount);
+  }
+
   const snapRoot = directive.snapshot;
   const nyuProgressBefore =
     snapRoot?.nyuProgress ??
@@ -13387,6 +13165,24 @@ export function applyKingCommanderRootAutonomy(
   const hasVerifiedCrisis =
     snapRoot?.crisisStatus.hasVerifiedCrisis ??
     hasVerifiedKingCrisisFromAnalysis(sharedAnForAutonomy, side, false);
+  const crisisBefore =
+    snapRoot?.campCrisis ??
+    detectImminentCampCrisis(state.board, side, state.hands);
+
+  const activeStyleForRisk = options?.engineOptions?.style ?? 'balanced';
+  const activeBiasForRisk = options?.engineOptions?.tacticalBias ?? 'balanced';
+  const activeDefenseStyleForRisk =
+    options?.engineOptions?.defenseTactic ?? 'auto';
+
+  const isAttackDirective =
+    directive.mode === 'breakthrough' || directive.mode === 'all_out';
+  // Audit Fix ④: 100% board-reality phase for `king_commander` (zero ply/moveCount term)
+  const rootPhase = estimateBoardRealityPhase(state.board, state.hands);
+
+  const alignedRook = isAttackDirective
+    ? findAlignedBreakthroughRook(state.board, side, directive, oppKing)
+    : null;
+
   const adjGuardsBefore = countAdjacentKingGuardsSimple(
     state.board,
     ownKing,
@@ -13395,9 +13191,6 @@ export function applyKingCommanderRootAutonomy(
   const ownDefBefore =
     snapRoot?.defMap ??
     analyzeOwnKingDefensiveMap(state.board, side, ownKing);
-  const crisisBefore =
-    snapRoot?.campCrisis ??
-    detectImminentCampCrisis(state.board, side, state.hands);
 
   // Pre-filter active textbook Rook-head pawn strikes (`▲同歩`-eligible on ANY file 0..8)
   // using Exceptions 2 & 3 ONCE at root! (Non-`▲同歩` Rook-backed break crises are handled
@@ -13442,9 +13235,6 @@ export function applyKingCommanderRootAutonomy(
     side,
     ownKing,
   );
-  if (!options?.skipHistoryRecording) {
-    syncRecentPieceHistory(side, state.moveCount);
-  }
   const recentSideMoves = getRecentSidePieceMoves(state, side, options);
   const hasRecentKingMovement = recentSideMoves.some(
     (e) => e.pieceType === 'K',
@@ -13555,35 +13345,9 @@ export function applyKingCommanderRootAutonomy(
   const safeRookBreakCols = new Set<number>();
   const infiltratedFollowThroughBonusByKey = new Map<string, number>();
   const infiltratedBack2SilverSquares = new Set<number>();
-  let hasCloserKingDirectedMajorDrop = false;
   const inspectLimit = Math.min(scored.length, 36);
   for (let i = 0; i < inspectLimit; i++) {
     const cm = scored[i].move;
-    if (
-      !hasCloserKingDirectedMajorDrop &&
-      oppKing !== null &&
-      cm.isDrop &&
-      (cm.pieceType === 'R' || cm.pieceType === 'B')
-    ) {
-      const cmDistOpp = Math.max(
-        Math.abs(cm.toRow - oppKing[0]),
-        Math.abs(cm.toCol - oppKing[1]),
-      );
-      if (
-        cmDistOpp <= 4 &&
-        evaluateMoveSEE(state.board, cm, side) >= 0 &&
-        countMajorKingRingControl(
-          state.board,
-          cm.toRow,
-          cm.toCol,
-          cm.pieceType,
-          false,
-          oppKing,
-        ) > 0
-      ) {
-        hasCloserKingDirectedMajorDrop = true;
-      }
-    }
     if (isRookFilePawnBreakMove(state.board, cm, side, oppKing)) {
       safeRookBreakCols.add(cm.toCol);
     }
@@ -13647,38 +13411,6 @@ export function applyKingCommanderRootAutonomy(
     }
   }
 
-  const isPieceAutonomyMode =
-    (options?.engineOptions?.thinkingMode ?? 'king_commander') ===
-    'piece_autonomy';
-  let bestNonMateSearchScore = -Infinity;
-  let bestNonRiskySearchScore = -Infinity;
-  for (let i = 0; i < scored.length; i++) {
-    const s = scored[i];
-    const rawS = s.rawSearchScore ?? s.score;
-    if (Math.abs(rawS) <= MATE_SCORE_GUARD && !s.isSeeBlunder) {
-      if (rawS > bestNonMateSearchScore) {
-        bestNonMateSearchScore = rawS;
-      }
-      const pInfo = isPieceAutonomyMode
-        ? proposalPlan?.byMoveKey.get(getDefenseMoveKey(s.move))
-        : undefined;
-      const isRisky = Boolean(
-        pInfo?.riskSignals &&
-          (pInfo.riskSignals.seeRisk !== 'none' ||
-            pInfo.riskSignals.discoveredHangRisk),
-      );
-      if (!isRisky && rawS > bestNonRiskySearchScore) {
-        bestNonRiskySearchScore = rawS;
-      }
-    }
-  }
-  if (bestNonRiskySearchScore <= -MATE_SCORE_GUARD) {
-    bestNonRiskySearchScore = bestNonMateSearchScore;
-  }
-  const activeStyleForRisk = options?.engineOptions?.style ?? 'balanced';
-  const activeBiasForRisk = options?.engineOptions?.tacticalBias ?? 'balanced';
-  const activeDefenseStyleForRisk =
-    options?.engineOptions?.defenseTactic ?? 'auto';
   const riskTolerance: CommanderRiskTolerance = isPieceAutonomyMode
     ? computeCommanderRiskTolerance(
         directive.factors ?? {
@@ -13700,12 +13432,36 @@ export function applyKingCommanderRootAutonomy(
         defenseStyle: 'auto',
       };
 
-  for (let i = 0; i < inspectLimit; i++) {
+  const equalGateCp = isPieceAutonomyMode
+    ? (equalBandOverride ?? PIECE_AUTONOMY_EQUAL_BAND)
+    : NEAR_EQUAL_STYLE_GATE;
+  const loopLimit = isPieceAutonomyMode
+    ? scored.length
+    : Math.min(scored.length, 36);
+
+  for (let i = 0; i < loopLimit; i++) {
     const entry = scored[i];
     if (Math.abs(entry.score) > MATE_SCORE_GUARD || entry.isSeeBlunder) continue;
+    // fail-low 手は PVS の上限値のみで真の評価値が未確定なため、方針補正や往復ペナルティでスコアを書き換えない
+    if (entry.isFailLow) continue;
 
     const m = entry.move;
     const mKey = getDefenseMoveKey(m);
+    const rawBase = entry.rawSearchScore ?? entry.score;
+    const withinNearEqualGate =
+      !entry.isFailLow &&
+      (bestNonMateSearchScore <= -MATE_SCORE_GUARD ||
+        bestNonMateSearchScore - rawBase <= equalGateCp);
+    // 37手目以降は `piece_autonomy` で互角帯内または提案リスト該当手のみ追加走査する
+    if (
+      isPieceAutonomyMode &&
+      i >= 36 &&
+      !withinNearEqualGate &&
+      !proposalPlan?.byMoveKey.has(mKey)
+    ) {
+      continue;
+    }
+
     const see = evaluateMoveSEE(state.board, m, side);
     const {board: boardAfter, hands: handsAfter} = applyMoveRaw(
       state.board,
@@ -13765,9 +13521,8 @@ export function applyKingCommanderRootAutonomy(
         safeRookBreakCols,
         infiltratedFollowThroughBonusByKey,
         infiltratedBack2SilverSquares,
-        hasCloserKingDirectedMajorDrop,
         proposalPlan,
-        bestNonRiskySearchScore,
+        bestNonMateSearchScore,
         riskTolerance,
         tacticalBias: activeBiasForRisk,
         isPieceAutonomyMode,
@@ -13775,20 +13530,18 @@ export function applyKingCommanderRootAutonomy(
       },
     );
 
-    const rawBase = entry.rawSearchScore ?? entry.score;
-    // フェーズ3 (R3-2): piece_autonomy は互角帯（PIECE_AUTONOMY_EQUAL_BAND = 40cp）内のみ正の格言・好みを適用。
-    // king_commander はクラシック保護版として従来の NEAR_EQUAL_STYLE_GATE (120cp) を維持する。
-    const equalGateCp = isPieceAutonomyMode
-      ? (equalBandOverride ?? PIECE_AUTONOMY_EQUAL_BAND)
-      : NEAR_EQUAL_STYLE_GATE;
-    const withinNearEqualGate =
-      !entry.isFailLow &&
-      (bestNonMateSearchScore <= -MATE_SCORE_GUARD ||
-        bestNonMateSearchScore - rawBase <= equalGateCp);
-    // Near-equal score gate: never grant positive autonomy lift to moves beyond the equal band
-    // from the top non-mate search move (negative anti-loop/zero-purpose penalties still run!).
-    const effectiveAutoPref =
+    let effectiveAutoPref =
       prefDelta > 0 && !withinNearEqualGate ? 0 : prefDelta;
+    // 探索が次点に 150cp 超の大差を付けた確定優位手に対し、玉司令の方針減点（prefDelta < 0）で引きずり下ろさない
+    if (
+      !isPieceAutonomyMode &&
+      decisiveTopLead &&
+      bestNonMateSearchScore > -MATE_SCORE_GUARD &&
+      bestNonMateSearchScore - rawBase <= 20 &&
+      effectiveAutoPref < 0
+    ) {
+      effectiveAutoPref = 0;
+    }
     entry.autonomyPrefDelta = effectiveAutoPref;
     entry.rawBacktrackPenalty = backtrackPen;
     const combinedPref = clampNumber(
@@ -13927,4 +13680,841 @@ export function enforceStyleAutonomyPawnCap(
     }
   }
   scored.sort((a, b) => b.score - a.score);
+}
+
+
+/**
+ * 玉司令（`king_commander` / `piece_autonomy`）方針に基づく探索指し手オーダリング補正値を算出する。
+ *
+ * `eval.ts` の `scoreMoveForOrdering` における玉司令固有の並び替え加点・減点を責務分離したもの。
+ * 大きな駒損（`see < -TINY_SEE_TOLERANCE`）を伴う手には適用せず `0` を返す。
+ *
+ * @param board 現在の盤面
+ * @param move 評価対象の指し手
+ * @param side 手番
+ * @param ownKing 自玉座標（存在しない場合は `null`）
+ * @param oppKing 敵玉座標（存在しない場合は `null`）
+ * @param see 指し手の静的交換評価値（SEE）
+ * @param commanderDirective 玉司令の現在の方針指示
+ * @returns オーダリングスコアへの加算差分 `delta`
+ */
+export function scoreKingCommanderMoveOrdering(
+  board: Board,
+  move: ShogiMove,
+  side: Side,
+  ownKing: [number, number] | null,
+  oppKing: [number, number] | null,
+  see: number,
+  commanderDirective: KingCommanderDirective,
+): number {
+  if (see < -TINY_SEE_TOLERANCE) return 0;
+
+  let delta = 0;
+  const tc0 = commanderDirective.targetCols[0] ?? 4;
+  const tc1 = commanderDirective.targetCols[1] ?? tc0;
+  const onTargetCol = move.toCol === tc0 || move.toCol === tc1;
+  const distFocus = Math.max(
+    Math.abs(move.toRow - commanderDirective.focusSquare.row),
+    Math.abs(move.toCol - commanderDirective.focusSquare.col),
+  );
+
+  if (
+    commanderDirective.mode === 'defend' ||
+    commanderDirective.mode === 'fortify'
+  ) {
+    if (ownKing) {
+      const dOwn = Math.max(
+        Math.abs(move.toRow - ownKing[0]),
+        Math.abs(move.toCol - ownKing[1]),
+      );
+      if (move.pieceType === 'K') {
+        const toRelK = side === 'SENTE' ? move.toRow : 8 - move.toRow;
+        if (toRelK >= 7) {
+          delta += 340;
+        } else if (commanderDirective.mode === 'defend') {
+          // 防衛危機時の正当な早逃げを優先順位で拾いやすくする
+          delta += 220;
+        }
+      } else if (
+        dOwn <= 2 &&
+        (move.pieceType === 'G' || move.pieceType === 'S')
+      ) {
+        delta += dOwn <= 1 ? 420 : 240;
+      } else if (
+        commanderDirective.mode === 'defend' &&
+        (move.pieceType === 'R' || move.pieceType === 'B')
+      ) {
+        const toRelM = side === 'SENTE' ? move.toRow : 8 - move.toRow;
+        const dirsM = move.pieceType === 'R' ? ORTHO_DIRS : DIAG_DIRS;
+        if (
+          toRelM >= 4 &&
+          (dOwn <= 2 ||
+            majorGuardsKingVicinity(
+              board,
+              move.toRow,
+              move.toCol,
+              ownKing,
+              dirsM,
+            ))
+        ) {
+          // 守備要所へ馬・龍・飛・角を引き戻す手を優先
+          delta += 360;
+        }
+      }
+
+      // defend モード時の守備離脱・逆サイドへの無目的な浮き手を下げ、玉頭への合い歩・侵入大駒排除を上げる
+      if (commanderDirective.mode === 'defend') {
+        if (
+          !move.isDrop &&
+          !move.captured &&
+          !move.promote &&
+          move.fromRow !== undefined &&
+          move.fromCol !== undefined
+        ) {
+          const fromDistOwn = Math.max(
+            Math.abs(move.fromRow - ownKing[0]),
+            Math.abs(move.fromCol - ownKing[1]),
+          );
+          const fromPDef = board[move.fromRow]?.[move.fromCol];
+          const isDefPiece = Boolean(
+            fromPDef &&
+              (fromPDef.type === 'G' ||
+                fromPDef.type === 'S' ||
+                (fromPDef.promoted &&
+                  fromPDef.type !== 'R' &&
+                  fromPDef.type !== 'B')),
+          );
+          if (isDefPiece && fromDistOwn <= 2 && dOwn > fromDistOwn) {
+            delta -= 850;
+          } else if (
+            Math.abs(move.toCol - ownKing[1]) >= 4 &&
+            dOwn > fromDistOwn &&
+            (!oppKing ||
+              Math.max(
+                Math.abs(move.toRow - oppKing[0]),
+                Math.abs(move.toCol - oppKing[1]),
+              ) > 2)
+          ) {
+            delta -= 480;
+          }
+        }
+        if (
+          move.isDrop &&
+          move.pieceType === 'P' &&
+          onTargetCol &&
+          dOwn <= 3 &&
+          (side === 'SENTE' ? move.toRow >= 5 : move.toRow <= 3) &&
+          !hasOwnPawnOnCol(board, move.toCol, side)
+        ) {
+          delta += 420;
+        }
+        const intrsOrd = findIntrudingEnemyMajorsNearOwnKing(
+          board,
+          side,
+          ownKing,
+        );
+        if (
+          intrsOrd.length > 0 &&
+          (move.pieceType === 'R' ||
+            move.pieceType === 'B' ||
+            move.pieceType === 'G' ||
+            move.pieceType === 'S')
+        ) {
+          const {board: nbDefOrd} = applyMoveRaw(
+            board,
+            {
+              SENTE: {R: 0, B: 0, G: 0, S: 0, N: 0, L: 0, P: 0},
+              GOTE: {R: 0, B: 0, G: 0, S: 0, N: 0, L: 0, P: 0},
+            },
+            move,
+            side,
+          );
+          for (let im = 0; im < intrsOrd.length; im++) {
+            if (
+              isPieceAtSquareAttackingTarget(
+                nbDefOrd,
+                move.toRow,
+                move.toCol,
+                intrsOrd[im][0],
+                intrsOrd[im][1],
+              )
+            ) {
+              delta += 480;
+              break;
+            }
+          }
+        }
+      }
+    }
+    if (distFocus <= 1) delta += 260;
+  } else {
+    const isAllOutOrd = commanderDirective.mode === 'all_out';
+    const alignedRook = findAlignedBreakthroughRook(
+      board,
+      side,
+      commanderDirective,
+      oppKing,
+    );
+    if (onTargetCol) {
+      if (move.pieceType === 'R') {
+        const edgeBlocked =
+          (move.toCol === 0 || move.toCol === 8) &&
+          hasBlockingOwnPawnAheadOnCol(board, move.toRow, move.toCol, side);
+        const sightOrder = analyzeRookForwardSightline(
+          board,
+          move.toRow,
+          move.toCol,
+          side,
+          oppKing,
+        );
+        if (!edgeBlocked && !sightOrder.blockedByOwnNonPawn) {
+          delta += sightOrder.aimsAtEnemyKing
+            ? 520
+            : isAllOutOrd
+              ? 380
+              : 460;
+        }
+      } else {
+        delta += isAllOutOrd ? 180 : 240;
+      }
+    }
+    // 突破連鎖のオーダリング加点（飛車筋のこじ開け連動 & 龍・馬・と金作り）
+    if (!isAllOutOrd && move.promote && see >= 0) {
+      if (move.pieceType === 'R' || move.pieceType === 'B') delta += 460;
+      else if (move.pieceType === 'P' || move.pieceType === 'S') delta += 340;
+      else if (
+        commanderDirective.thinkingMode === 'piece_autonomy' &&
+        (move.pieceType === 'N' || move.pieceType === 'L')
+      )
+        delta += 280;
+    }
+    if (alignedRook) {
+      const toRelOrd = side === 'SENTE' ? move.toRow : 8 - move.toRow;
+      if (
+        !move.isDrop &&
+        move.pieceType === 'P' &&
+        move.toCol === alignedRook.col &&
+        toRelOrd <= 4
+      ) {
+        delta += alignedRook.onEnemyKingCol || !isAllOutOrd ? 480 : 360;
+      } else if (
+        !move.isDrop &&
+        (move.pieceType === 'N' || move.pieceType === 'S') &&
+        Math.abs(move.toCol - alignedRook.col) <= 1 &&
+        toRelOrd <= 4
+      ) {
+        delta += isAllOutOrd ? 340 : 400;
+      } else if (
+        move.isDrop &&
+        (move.pieceType === 'P' ||
+          move.pieceType === 'S' ||
+          move.pieceType === 'N') &&
+        move.toCol === alignedRook.col &&
+        oppKing !== null &&
+        Math.max(
+          Math.abs(move.toRow - oppKing[0]),
+          Math.abs(move.toCol - oppKing[1]),
+        ) <= 3
+      ) {
+        delta += 380;
+      }
+    }
+    if (isAllOutOrd && oppKing !== null) {
+      const toDistOppOrd = Math.max(
+        Math.abs(move.toRow - oppKing[0]),
+        Math.abs(move.toCol - oppKing[1]),
+      );
+      if (toDistOppOrd <= 1) {
+        delta += 460;
+      } else if (toDistOppOrd === 2) {
+        delta += 280;
+      } else if (
+        !move.isDrop &&
+        !move.captured &&
+        move.fromRow !== undefined &&
+        move.fromCol !== undefined &&
+        (move.pieceType === 'R' || move.pieceType === 'B')
+      ) {
+        const fromDistOppOrd = Math.max(
+          Math.abs(move.fromRow - oppKing[0]),
+          Math.abs(move.fromCol - oppKing[1]),
+        );
+        const fromPMaj = board[move.fromRow]?.[move.fromCol];
+        if (
+          (move.pieceType === 'R' || fromPMaj?.promoted) &&
+          toDistOppOrd > fromDistOppOrd &&
+          toDistOppOrd >= 3 &&
+          computeEnhancedStandingSee(board, move.fromRow, move.fromCol) <
+            FREE_PAWN_SEE_THRESHOLD
+        ) {
+          // 終盤総攻撃時における無目的な大駒の後退を抑制
+          delta -= 540;
+        }
+      }
+    }
+    if (distFocus <= 1) {
+      delta += 320;
+    } else if (distFocus === 2) {
+      delta += 150;
+    }
+    if (
+      move.pieceType === 'B' &&
+      bishopDiagonalAimStrength(
+        board,
+        move.toRow,
+        move.toCol,
+        commanderDirective.focusSquare.row,
+        commanderDirective.focusSquare.col,
+      ) > 0
+    ) {
+      delta += 300;
+    }
+    if (
+      move.pieceType !== 'R' &&
+      move.pieceType !== 'B' &&
+      (onTargetCol || distFocus <= 2) &&
+      hasFriendlyMajorSupport(
+        board,
+        move.toRow,
+        move.toCol,
+        side,
+        move.isDrop ? -1 : (move.fromRow ?? -1),
+        move.isDrop ? -1 : (move.fromCol ?? -1),
+      )
+    ) {
+      delta += 280;
+    }
+  }
+
+  // Upgrade 1: 玉の安全規律維持（不要な上ずり抑制）と穴熊入城の優先
+  if (
+    move.pieceType === 'K' &&
+    !move.captured &&
+    commanderDirective.mode !== 'all_out'
+  ) {
+    const toRelK = side === 'SENTE' ? move.toRow : 8 - move.toRow;
+    const fromRelK =
+      !move.isDrop && move.fromRow !== undefined
+        ? side === 'SENTE'
+          ? move.fromRow
+          : 8 - move.fromRow
+        : toRelK;
+    if (toRelK <= 6 && (fromRelK >= 7 || toRelK <= fromRelK)) {
+      const defBeforeOrd = analyzeOwnKingDefensiveMap(board, side, ownKing);
+      if (!hasBackTwoRankKingCrisis(board, side, ownKing, defBeforeOrd)) {
+        delta -= 520;
+      }
+    } else if (toRelK >= 7) {
+      const anagumaColOrd = findAnagumaCornerLanceCol(board, side, ownKing);
+      if (anagumaColOrd !== -1) {
+        const backRowOrd = side === 'SENTE' ? 8 : 0;
+        const tuckColOrd = anagumaColOrd === 0 ? 1 : 7;
+        if (
+          (move.toRow === backRowOrd && move.toCol === anagumaColOrd) ||
+          move.toCol === tuckColOrd
+        ) {
+          delta += 340;
+        }
+      }
+    }
+  }
+
+  // Upgrade 2A: 安全な飛車先の歩突き（▲２四歩 / △８六歩）を優遇
+  if (
+    commanderDirective.mode !== 'defend' &&
+    isRookFilePawnBreakMove(board, move, side, oppKing)
+  ) {
+    delta += 460;
+  }
+
+  // Pruning ②: 完全に閉塞した端筋への飛車横振り（▲９八飛 型）を抑制
+  if (
+    !move.isDrop &&
+    !move.captured &&
+    move.pieceType === 'R' &&
+    move.fromRow !== undefined &&
+    move.fromCol !== undefined &&
+    move.fromRow === move.toRow &&
+    move.fromCol !== move.toCol &&
+    (move.toCol === 0 || move.toCol === 8) &&
+    !board[move.fromRow]?.[move.fromCol]?.promoted &&
+    !isRookFileOpenOrBreakReady(board, move.toRow, move.toCol, side, oppKing)
+  ) {
+    delta -= 780;
+  }
+
+  // Upgrade 4: 自駒に前方斜線を塞がれた非捕獲・非成りの端角を抑制
+  const isSelfBlockedEdgeBishopOrd =
+    move.pieceType === 'B' &&
+    !move.captured &&
+    !move.promote &&
+    (move.toCol === 0 || move.toCol === 8) &&
+    commanderDirective.mode !== 'defend' &&
+    isEdgeBishopForwardSelfBlocked(
+      board,
+      move.toRow,
+      move.toCol,
+      side,
+      move.isDrop ? -1 : (move.fromRow ?? -1),
+      move.isDrop ? -1 : (move.fromCol ?? -1),
+    );
+  if (isSelfBlockedEdgeBishopOrd) {
+    delta -= 380;
+  } else if (
+    move.pieceType === 'B' &&
+    !move.captured &&
+    !move.promote &&
+    (move.toCol === 0 || move.toCol === 8) &&
+    commanderDirective.mode !== 'defend'
+  ) {
+    const edgeTrapOrd = evaluateEdgeBishopTrapWarning(
+      board,
+      move.toRow,
+      move.toCol,
+      side,
+      move.isDrop ? -1 : (move.fromRow ?? -1),
+      move.isDrop ? -1 : (move.fromCol ?? -1),
+    );
+    if (edgeTrapOrd < 0) {
+      delta += edgeTrapOrd * 6;
+    }
+  }
+
+  // Upgrade 2B: 初期位置で眠っている角の活用を優遇
+  if (
+    !isSelfBlockedEdgeBishopOrd &&
+    !move.isDrop &&
+    move.pieceType === 'B' &&
+    move.fromRow !== undefined &&
+    move.fromCol !== undefined &&
+    see >= 0 &&
+    isInitialSquareBishop(move.fromRow, move.fromCol, side) &&
+    (commanderDirective.mode !== 'fortify' ||
+      findAnagumaCornerLanceCol(board, side, ownKing) !== -1)
+  ) {
+    if (
+      countBishopActiveForwardTargets(
+        board,
+        move.fromRow,
+        move.fromCol,
+        side,
+      ) <= 2
+    ) {
+      delta += 240;
+    }
+  }
+
+  // Upgrade 3: 敵陣深くに打ち込んだ銀・金・桂の成り・捕獲による追撃を優遇
+  if (
+    !move.isDrop &&
+    move.fromRow !== undefined &&
+    move.fromCol !== undefined &&
+    see >= 0 &&
+    (move.promote || move.captured !== null)
+  ) {
+    const fromInfil = board[move.fromRow]?.[move.fromCol];
+    const fromRelInfil = side === 'SENTE' ? move.fromRow : 8 - move.fromRow;
+    const toRelInfil = side === 'SENTE' ? move.toRow : 8 - move.toRow;
+    const infilDistOpp = oppKing
+      ? Math.max(
+          Math.abs(move.toRow - oppKing[0]),
+          Math.abs(move.toCol - oppKing[1]),
+        )
+      : 9;
+    if (
+      fromInfil &&
+      !fromInfil.promoted &&
+      (fromInfil.type === 'S' ||
+        fromInfil.type === 'G' ||
+        fromInfil.type === 'N') &&
+      fromRelInfil <= 2 &&
+      toRelInfil <= 2 &&
+      (commanderDirective.mode !== 'all_out' || infilDistOpp <= 3)
+    ) {
+      delta += 320;
+    }
+  }
+
+  // 格言「敵陣1段目の銀は成り」：1段目への銀不成を抑制
+  if (
+    !move.isDrop &&
+    move.pieceType === 'S' &&
+    !move.promote &&
+    move.toRow === (side === 'SENTE' ? 0 : 8)
+  ) {
+    delta -= 650;
+  }
+
+  // Pruning ②: 囲った玉の要石となる金銀の離脱を抑制
+  if (
+    !move.isDrop &&
+    !move.captured &&
+    ownKing !== null &&
+    move.fromRow !== undefined &&
+    move.fromCol !== undefined &&
+    (commanderDirective.mode === 'fortify' ||
+      commanderDirective.mode === 'breakthrough') &&
+    (move.pieceType === 'S' || move.pieceType === 'G') &&
+    isCastledKing(side, ownKing)
+  ) {
+    const fromDistKOrd = Math.max(
+      Math.abs(move.fromRow - ownKing[0]),
+      Math.abs(move.fromCol - ownKing[1]),
+    );
+    const toDistKOrd = Math.max(
+      Math.abs(move.toRow - ownKing[0]),
+      Math.abs(move.toCol - ownKing[1]),
+    );
+    if (fromDistKOrd === 1 && toDistKOrd >= 2) {
+      const keySqOrd = getAnagumaKeystoneSquare(side, ownKing);
+      const isAnagumaKey = Boolean(
+        keySqOrd &&
+          move.fromRow === keySqOrd[0] &&
+          move.fromCol === keySqOrd[1],
+      );
+      if (isAnagumaKey || countAdjacentWallGuards(board, side, ownKing) <= 2) {
+        delta -= 650;
+      }
+    }
+  }
+
+  // 初期位置で眠っている飛車の活用（突破可能な筋への振り直し・飛先歩突き）および開通筋への飛車進出を優遇
+  if (commanderDirective.mode !== 'defend') {
+    const sleepRookOrd =
+      commanderDirective.mode !== 'fortify'
+        ? findSleepingInitialRook(board, side, oppKing)
+        : null;
+    if (sleepRookOrd && !move.isDrop && see >= 0) {
+      if (
+        move.pieceType === 'R' &&
+        move.fromRow === sleepRookOrd.row &&
+        move.fromCol === sleepRookOrd.col &&
+        move.toRow === sleepRookOrd.row &&
+        move.toCol !== sleepRookOrd.col &&
+        oppKing !== null &&
+        isRookFileOpenOrBreakReady(
+          board,
+          move.toRow,
+          move.toCol,
+          side,
+          oppKing,
+        ) &&
+        Math.abs(move.toCol - oppKing[1]) <
+          Math.abs(sleepRookOrd.col - oppKing[1])
+      ) {
+        delta += 320;
+      } else if (
+        move.pieceType === 'P' &&
+        move.fromRow === sleepRookOrd.pawnRow &&
+        move.fromCol === sleepRookOrd.col &&
+        move.toCol === sleepRookOrd.col
+      ) {
+        delta += 220;
+      }
+    }
+
+    if (
+      !move.isDrop &&
+      move.pieceType === 'R' &&
+      move.fromRow !== undefined &&
+      move.fromCol !== undefined &&
+      move.fromCol === move.toCol &&
+      move.toCol >= 1 &&
+      move.toCol <= 7 &&
+      see >= 0
+    ) {
+      const fromRelR = side === 'SENTE' ? move.fromRow : 8 - move.fromRow;
+      const toRelR = side === 'SENTE' ? move.toRow : 8 - move.toRow;
+      if (
+        toRelR < fromRelR &&
+        toRelR <= 5 &&
+        !hasBlockingOwnPawnAheadOnCol(board, move.fromRow, move.fromCol, side)
+      ) {
+        delta += 480;
+      }
+    }
+  }
+
+  return delta;
+}
+
+/**
+ * Phase D-2: 玉司令（`king_commander`）用の危機時 LMR 免除・ルート探索保証対象を収集する。
+ *
+ * 平常時（防衛モードでもなく自陣・玉周りの差し迫った危機もない状態）は即座に `undefined` を返し、
+ * 余分な盤面走査・探索コストを一切発生させない。
+ * 危機発生時のみ軽量なプレフィルタで最大 18 手程度に絞ったうえで `makeMoveInPlace` により
+ * 実際の危機解消・緩和を確認し、上位 `maxCount` 手（既定 3 手）の `getDefenseMoveKey` を返す。
+ *
+ * @param board 現在の盤面
+ * @param hands 現在の持ち駒
+ * @param side 手番
+ * @param legalMoves 合法手一覧
+ * @param directive 玉司令の現在の方針指示
+ * @param maxCount 返却する最大手数（既定 `3`）
+ * @returns LMR 免除対象とする指し手キー集合（該当なし・平常時は `undefined`）
+ */
+export function collectKingCommanderCrisisLmrExemptKeys(
+  board: Board,
+  hands: Hands,
+  side: Side,
+  legalMoves: ShogiMove[],
+  directive: KingCommanderDirective | null | undefined,
+  maxCount = 3,
+): Set<string> | undefined {
+  if (!directive || legalMoves.length === 0 || maxCount <= 0) {
+    return undefined;
+  }
+
+  const snap = directive.snapshot;
+  const snapCrisis = snap?.campCrisis;
+  const hasSnapCrisis = Boolean(
+    snapCrisis &&
+      (snapCrisis.hasKingFlankPromotionCrisis ||
+        snapCrisis.hasKingFlankMajorEntryCrisis ||
+        snapCrisis.hasRookBackedCampBreakCrisis ||
+        snapCrisis.hasEnemyCloseGeneralThreat ||
+        snapCrisis.rookHeadStrikes.length > 0),
+  );
+  const hasThreatenedRing = (snap?.defMap?.threatenedRingCount ?? 0) >= 1;
+
+  // 平常時は即座に undefined を返し、計算コストゼロを保つ
+  if (directive.mode !== 'defend' && !hasSnapCrisis && !hasThreatenedRing) {
+    return undefined;
+  }
+
+  const opp = oppositeSide(side);
+  const ownKing = findKing(board, side);
+  const oppKing = findKing(board, opp);
+  const crisisBefore =
+    snapCrisis ?? detectImminentCampCrisis(board, side, hands);
+  const intrudingMajors =
+    snap?.intrudingMajors ??
+    findIntrudingEnemyMajorsNearOwnKing(board, side, ownKing);
+  const strikes = crisisBefore.rookHeadStrikes;
+
+  const countCrisisFlags = (c: ImminentCampCrisis): number =>
+    (c.hasKingFlankPromotionCrisis ? 1 : 0) +
+    (c.hasKingFlankMajorEntryCrisis ? 1 : 0) +
+    (c.hasRookBackedCampBreakCrisis ? 1 : 0) +
+    (c.hasEnemyCloseGeneralThreat ? 1 : 0) +
+    (c.hasOpenEnemyRookNearKing ? 1 : 0) +
+    (c.hasKingHeadInvasionHole ? 1 : 0);
+
+  const beforeFlags = countCrisisFlags(crisisBefore);
+  const beforeThreats = crisisBefore.promotionThreats.length;
+  const beforeStrikes = strikes.length;
+  const defBeforeThreatened = snap?.defMap?.threatenedRingCount ?? 0;
+
+  interface PreFilteredCrisisCand {
+    move: ShogiMove;
+    preScore: number;
+    see: number;
+    isRookHeadPawnCap: boolean;
+    isBackingRookCap: boolean;
+    isRookFileBlock: boolean;
+    capturesIntrudingMajor: boolean;
+    nearOwnKing: boolean;
+    chebOwn: number;
+    isKingMove: boolean;
+    givesCheck: boolean;
+    lineBlockScore: number;
+  }
+
+  const preFiltered: PreFilteredCrisisCand[] = [];
+  for (let i = 0; i < legalMoves.length; i++) {
+    const m = legalMoves[i];
+
+    let isRookHeadPawnCap = false;
+    let isBackingRookCap = false;
+    let isRookFileBlock = false;
+    for (let si = 0; si < strikes.length; si++) {
+      const st = strikes[si];
+      if (m.captured !== null && m.toRow === st.pawnRow && m.toCol === st.pawnCol) {
+        isRookHeadPawnCap = true;
+      }
+      if (m.captured !== null && m.toRow === st.rookRow && m.toCol === st.pawnCol) {
+        isBackingRookCap = true;
+      }
+      if (
+        m.toCol === st.pawnCol &&
+        (opp === 'GOTE'
+          ? m.toRow > st.rookRow && m.toRow < st.pawnRow
+          : m.toRow < st.rookRow && m.toRow > st.pawnRow)
+      ) {
+        isRookFileBlock = true;
+      }
+    }
+
+    let capturesIntrudingMajor = false;
+    if (m.captured !== null && intrudingMajors.length > 0) {
+      for (let im = 0; im < intrudingMajors.length; im++) {
+        if (
+          m.toRow === intrudingMajors[im][0] &&
+          m.toCol === intrudingMajors[im][1]
+        ) {
+          capturesIntrudingMajor = true;
+          break;
+        }
+      }
+    }
+
+    const chebOwn = ownKing
+      ? Math.max(Math.abs(m.toRow - ownKing[0]), Math.abs(m.toCol - ownKing[1]))
+      : 99;
+    const nearOwnKing = chebOwn <= 3;
+    const isKingMove = m.pieceType === 'K';
+    const isCapture = m.captured !== null;
+    const givesCheck = moveGivesDirectCheck(board, m, side, oppKing);
+    const lineBlockScore = m.isDrop
+      ? evaluateLineBlockDrop(board, m.toRow, m.toCol, side, ownKing)
+      : 0;
+
+    if (
+      !isRookHeadPawnCap &&
+      !isBackingRookCap &&
+      !isRookFileBlock &&
+      !capturesIntrudingMajor &&
+      !nearOwnKing &&
+      !isKingMove &&
+      !givesCheck &&
+      !isCapture &&
+      lineBlockScore < 64
+    ) {
+      continue;
+    }
+
+    const see = evaluateMoveSEE(board, m, side);
+    const minSee = isRookHeadPawnCap ? -CAP_PAWN : -TINY_SEE_TOLERANCE;
+    if (see < minSee) {
+      continue;
+    }
+
+    let preScore = 0;
+    if (isRookHeadPawnCap) preScore += 400;
+    if (isBackingRookCap) preScore += 360;
+    if (capturesIntrudingMajor) preScore += 320;
+    if (isRookFileBlock) preScore += 260;
+    if (lineBlockScore >= 64) preScore += 180;
+    if (givesCheck) preScore += 160;
+    if (isKingMove) preScore += 140;
+    if (isCapture) preScore += 120 + Math.min(100, Math.round(see * 0.1));
+    if (nearOwnKing) {
+      preScore += chebOwn <= 1 ? 120 : chebOwn === 2 ? 90 : 60;
+    }
+    preScore += Math.max(-40, Math.min(80, Math.round(see * 0.05)));
+
+    preFiltered.push({
+      move: m,
+      preScore,
+      see,
+      isRookHeadPawnCap,
+      isBackingRookCap,
+      isRookFileBlock,
+      capturesIntrudingMajor,
+      nearOwnKing,
+      chebOwn,
+      isKingMove,
+      givesCheck,
+      lineBlockScore,
+    });
+  }
+
+  if (preFiltered.length === 0) {
+    return undefined;
+  }
+
+  // 最大 18 手に絞ってから実際に盤面を進めて危機解消を検証する
+  preFiltered.sort((a, b) => b.preScore - a.preScore);
+  const verifyLimit = Math.min(preFiltered.length, 18);
+
+  const ranked: Array<{key: string; priority: number}> = [];
+  for (let i = 0; i < verifyLimit; i++) {
+    const cand = preFiltered[i];
+    const m = cand.move;
+    let priority = 0;
+
+    // 1. 飛車頭歩突きの直接対処
+    if (
+      cand.isRookHeadPawnCap ||
+      cand.isBackingRookCap ||
+      cand.isRookFileBlock
+    ) {
+      priority += 300;
+    }
+
+    // 2. 実際に指した後の危機解消・侵入大駒への圧力確認
+    const undo = makeMoveInPlace(board, hands, m, side);
+    try {
+      const crisisAfter = detectImminentCampCrisis(board, side, hands);
+      const afterFlags = countCrisisFlags(crisisAfter);
+      if (beforeFlags > 0 && afterFlags === 0) {
+        priority += 240;
+      } else if (beforeFlags > 0 && afterFlags < beforeFlags) {
+        priority += 180;
+      } else if (
+        beforeThreats > crisisAfter.promotionThreats.length ||
+        beforeStrikes > crisisAfter.rookHeadStrikes.length
+      ) {
+        priority += 140;
+      } else if (defBeforeThreatened >= 1) {
+        const ownKingAfter =
+          cand.isKingMove || !ownKing ? findKing(board, side) : ownKing;
+        const defAfter = analyzeOwnKingDefensiveMap(board, side, ownKingAfter);
+        if (defAfter.threatenedRingCount < defBeforeThreatened) {
+          priority += 160;
+        }
+      }
+
+      if (cand.capturesIntrudingMajor) {
+        priority += 160;
+      } else if (intrudingMajors.length > 0 && cand.see >= 0) {
+        for (let im = 0; im < intrudingMajors.length; im++) {
+          if (
+            isPieceAtSquareAttackingTarget(
+              board,
+              m.toRow,
+              m.toCol,
+              intrudingMajors[im][0],
+              intrudingMajors[im][1],
+            )
+          ) {
+            priority += 160;
+            break;
+          }
+        }
+      }
+    } finally {
+      unmakeMoveInPlace(board, hands, m, side, undo);
+    }
+
+    // 3. 自玉防衛近傍（早逃げ・受け駒配置・ライン遮断）
+    if (cand.nearOwnKing || cand.isKingMove || cand.lineBlockScore >= 64) {
+      priority += 80;
+      if (cand.chebOwn <= 2) priority += 15;
+    }
+
+    // 4. 危機時の王手反撃・安全手タイブレーク
+    if (cand.givesCheck) {
+      priority += 40;
+    }
+    if (priority > 0 && cand.see >= 0) {
+      priority += 15;
+    }
+
+    if (priority > 0) {
+      ranked.push({key: getDefenseMoveKey(m), priority});
+    }
+  }
+
+  if (ranked.length === 0) {
+    return undefined;
+  }
+
+  ranked.sort((a, b) => b.priority - a.priority);
+  const result = new Set<string>();
+  for (let i = 0; i < ranked.length && result.size < maxCount; i++) {
+    result.add(ranked[i].key);
+  }
+  return result.size > 0 ? result : undefined;
 }

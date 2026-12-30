@@ -114,6 +114,8 @@ export interface DefenseAssistResult {
   /** Count of legal moves classified as danger specifically because they are futile checks (無駄王手). */
   futileCheckCount: number;
   timedOut: boolean;
+  /** Phase 2 の予算上限（totalDeadline）到達により残余候補の検証を打ち切った場合 true */
+  partialVerification?: boolean;
 }
 
 
@@ -454,6 +456,7 @@ export function analyzeDefenseAssist(
   const pass1CheckMoves: Pass1Item[] = [];
   const verifiedSafeEntries: SafeCandidate[] = [];
   let timedOut = false;
+  let partialVerification = false;
 
   const buildSafeInfo = (
     move: ShogiMove,
@@ -690,6 +693,7 @@ export function analyzeDefenseAssist(
       break;
     }
     if (!needMoreRecs && now > totalDeadline) {
+      partialVerification = true;
       break;
     }
 
@@ -1104,5 +1108,6 @@ export function analyzeDefenseAssist(
     totalDangerMoves,
     futileCheckCount,
     timedOut,
+    partialVerification,
   };
 }

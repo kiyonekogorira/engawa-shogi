@@ -126,6 +126,7 @@ import {
   blocksEnemySliderIntoOwnCamp,
   buildAltCandidateNoteJa,
   buildFallbackAdoptedProposal,
+  collectKingCommanderCrisisLmrExemptKeys,
   computeKingCommanderDirective,
   computeUnifiedKingCrisisStatus,
   countAdjacentKingGuardsSimple,
@@ -511,7 +512,6 @@ function applyPostSearchSafetyGuards(
     state,
     scoredInput,
     difficulty,
-    assistOn,
     completedDepth,
     engineOpts.useEnhancedSearch,
     engineOpts.tacticalBias,
@@ -556,6 +556,9 @@ function applyPostSearchSafetyGuards(
       commanderDirective,
     );
   }
+
+  // 安全ゲート・受け防衛層をすべて通過した後の僅差手にタイブレークジッターを適用して最終ソート
+  applyRootTieBreakJitter(scored, difficulty, assistOn);
   return scored;
 }
 
@@ -1440,6 +1443,63 @@ function applyRootBlunderSafetyGate(
 
 
 /**
+ * 受けアシスト候補（DefenseMoveInfo / SharedDefenseCandidate）に対して
+ * AIスタイル（AIStyle）と戦術志向（AITacticalFocus）に応じた共通スコア補正を計算する。
+ */
+function scoreStyledDefenseCandidate(
+  cand: {
+    evalScore: number;
+    safety: string;
+    category: string | null;
+    counterThreatPlies?: number | null;
+  },
+  style: AIStyle,
+  tacticalBias: AITacticalFocus,
+  penalizeUnsafeTsumeroNogare = false,
+): number {
+  const biasW = TACTICAL_BIAS_WEIGHTS[tacticalBias];
+  let s = cand.evalScore;
+  if (cand.safety === 'tsumero_nogare') {
+    if (penalizeUnsafeTsumeroNogare) {
+      s -= 650;
+    } else {
+      if (style === 'ibisha_attack') s += 4200;
+      else if (style === 'balanced' || style === 'furibisha_sabaki') {
+        s += 3200;
+      } else {
+        s += 1600;
+      }
+      s += biasW.counterTsumeroDefenseBonus;
+      if (cand.counterThreatPlies === 1) s += 450;
+    }
+  } else if (style === 'defense_focus') {
+    if (cand.category === 'soko_fu') s += 320;
+    else if (cand.category === 'aigoma') s += 280;
+    else if (cand.category === 'escape_king') s += 260;
+    else if (cand.category === 'capture_attacker') s += 240;
+    else if (cand.category === 'guard_drop') s += 190;
+  } else if (style === 'furibisha_sabaki') {
+    if (cand.category === 'capture_attacker') s += 180;
+    else if (cand.category === 'soko_fu' || cand.category === 'aigoma') {
+      s += 160;
+    } else if (cand.category === 'escape_king') s += 135;
+  } else if (cand.category === 'soko_fu' || cand.category === 'aigoma') {
+    s += 130;
+  }
+
+  // `tenacious_defense`（粘り受け）時は安全な受け手の粘り強さをさらに加点
+  if (tacticalBias === 'tenacious_defense' && cand.safety === 'safe') {
+    if (cand.category === 'soko_fu') s += 280;
+    else if (cand.category === 'aigoma') s += 260;
+    else if (cand.category === 'escape_king') s += 250;
+    else if (cand.category === 'capture_attacker') s += 170;
+    else if (cand.category === 'guard_drop') s += 160;
+  }
+  return s;
+}
+
+
+/**
  * Selects the best defensive move from `analyzeDefenseAssist` tailored by `AIStyle`:
  * - `ibisha_attack` / `balanced`: strongly prioritizes `詰めろ逃れの詰めろ` first!
  * - `defense_focus`: prioritizes safest `早逃げ` / `攻め駒取り` / `受け駒打ち` & solid `詰めろ逃れの詰めろ`.
@@ -1459,45 +1519,11 @@ function pickStyledDefenseMove(
   }
   if (safeMoves.length === 0) return null;
 
-  const biasW = TACTICAL_BIAS_WEIGHTS[tacticalBias];
-
-  const scoreDef = (info: DefenseMoveInfo): number => {
-    let s = info.evalScore;
-    if (info.safety === 'tsumero_nogare') {
-      if (style === 'ibisha_attack') s += 4200;
-      else if (style === 'balanced' || style === 'furibisha_sabaki') s += 3200;
-      else s += 1600;
-      s += biasW.counterTsumeroDefenseBonus;
-      if (info.counterThreatPlies === 1) s += 450;
-    } else if (style === 'defense_focus') {
-      if (info.category === 'soko_fu') s += 320;
-      else if (info.category === 'aigoma') s += 280;
-      else if (info.category === 'escape_king') s += 260;
-      else if (info.category === 'capture_attacker') s += 240;
-      else if (info.category === 'guard_drop') s += 190;
-    } else if (style === 'furibisha_sabaki') {
-      if (info.category === 'capture_attacker') s += 180;
-      else if (info.category === 'soko_fu' || info.category === 'aigoma') {
-        s += 160;
-      } else if (info.category === 'escape_king') s += 135;
-    } else {
-      if (info.category === 'soko_fu' || info.category === 'aigoma') {
-        s += 130;
-      }
-    }
-
-    // Extra defensive resilience bonuses for `tenacious_defense` (`粘り受け`)
-    if (tacticalBias === 'tenacious_defense' && info.safety === 'safe') {
-      if (info.category === 'soko_fu') s += 280;
-      else if (info.category === 'aigoma') s += 260;
-      else if (info.category === 'escape_king') s += 250;
-      else if (info.category === 'capture_attacker') s += 170;
-      else if (info.category === 'guard_drop') s += 160;
-    }
-    return s;
-  };
-
-  safeMoves.sort((a, b) => scoreDef(b) - scoreDef(a));
+  safeMoves.sort(
+    (a, b) =>
+      scoreStyledDefenseCandidate(b, style, tacticalBias) -
+      scoreStyledDefenseCandidate(a, style, tacticalBias),
+  );
   for (const best of safeMoves) {
     const matched = findMatchingLegalMove(best.move, legalMoves);
     if (matched) return matched;
@@ -1554,53 +1580,19 @@ function pickFromSharedDefenseCandidates(
   if (combined.length === 0) return null;
 
   const side = state.turn;
-  const biasW = TACTICAL_BIAS_WEIGHTS[tacticalBias];
 
   const scoreCand = (c: SharedDefenseCandidate): number => {
-    let s = c.evalScore;
-    if (c.safety === 'tsumero_nogare') {
+    let penalizeUnsafe = false;
+    if (c.safety === 'tsumero_nogare' && safeMoves.length > 0) {
       const isCounterMate = c.evalScore >= 85000;
-      const moveSee = isCounterMate
-        ? 0
-        : evaluateMoveSEE(state.board, c.move, side);
       if (
         !isCounterMate &&
-        moveSee < -GOLD_SILVER_HANG_THRESHOLD &&
-        safeMoves.length > 0
+        evaluateMoveSEE(state.board, c.move, side) < -GOLD_SILVER_HANG_THRESHOLD
       ) {
-        s -= 650;
-      } else {
-        if (style === 'ibisha_attack') s += 4200;
-        else if (style === 'balanced' || style === 'furibisha_sabaki') {
-          s += 3200;
-        } else {
-          s += 1600;
-        }
-        s += biasW.counterTsumeroDefenseBonus;
-        if (c.counterThreatPlies === 1) s += 450;
+        penalizeUnsafe = true;
       }
-    } else if (style === 'defense_focus') {
-      if (c.category === 'soko_fu') s += 320;
-      else if (c.category === 'aigoma') s += 280;
-      else if (c.category === 'escape_king') s += 260;
-      else if (c.category === 'capture_attacker') s += 240;
-      else if (c.category === 'guard_drop') s += 190;
-    } else if (style === 'furibisha_sabaki') {
-      if (c.category === 'capture_attacker') s += 180;
-      else if (c.category === 'soko_fu' || c.category === 'aigoma') s += 160;
-      else if (c.category === 'escape_king') s += 135;
-    } else if (c.category === 'soko_fu' || c.category === 'aigoma') {
-      s += 130;
     }
-
-    if (tacticalBias === 'tenacious_defense' && c.safety === 'safe') {
-      if (c.category === 'soko_fu') s += 280;
-      else if (c.category === 'aigoma') s += 260;
-      else if (c.category === 'escape_king') s += 250;
-      else if (c.category === 'capture_attacker') s += 170;
-      else if (c.category === 'guard_drop') s += 160;
-    }
-    return s;
+    return scoreStyledDefenseCandidate(c, style, tacticalBias, penalizeUnsafe);
   };
 
   combined.sort((a, b) => scoreCand(b) - scoreCand(a));
@@ -2164,12 +2156,13 @@ function applyEndgameTacticalBonuses(
       entry.score -= 38000;
       continue;
     }
-    if (difficulty === 'master') {
+    if (difficulty === 'master' || difficulty === 'intermediate') {
+      // 中級・上級とも自玉 3手詰み検査を行い、先に詰まされる手への必至ボーナス誤付与を防ぐ
       const oppImmMate = findForcedMate(afterState, {
         minPlies: 3,
         maxPlies: 3,
-        maxTimeMs: 4,
-        maxNodes: 650,
+        maxTimeMs: difficulty === 'master' ? 4 : 2.5,
+        maxNodes: difficulty === 'master' ? 650 : 400,
       });
       if (oppImmMate.hasMate) {
         entry.score -= 35000;
@@ -3229,7 +3222,9 @@ function applyAntiStallingAndFreeCaptureGuard(
     // 1g. Upgrade 3: Sharper Cornered-King Conversion (`114手目以降の寄せ加速` against cornered １一玉 etc.)
     // Audit Fix ②: Scoped strictly to `holistic` (`thinkingMode !== 'king_commander'`) so `king_commander`
     // has ZERO double-counting with its `'all_out'` Escape-Square Reduction (`退路封鎖`) & Major Retreat discipline!
+    // また PVS の fail-low 手には寄せ加速ボーナスを付けない（真の評価が alpha 以下と上限しか判明していないため）。
     if (
+      !entry.isFailLow &&
       !isCommanderThinkingMode(engineOpts.thinkingMode) &&
       oppCornered &&
       oppKing &&
@@ -3568,7 +3563,6 @@ function applyRootAntiBlunderAndVariety(
   state: ShogiState,
   scored: RootScoredMove[],
   difficulty: Difficulty,
-  assistOn: boolean,
   completedDepth: number,
   useEnhancedSearch: boolean,
   tacticalBias: AITacticalFocus = 'balanced',
@@ -3945,47 +3939,6 @@ function applyRootAntiBlunderAndVariety(
     }
   }
 
-  scored.sort((a, b) => b.score - a.score);
-
-  // Apply safe tie-break jitter ONLY to non-blunder, non-mate, non-fail-low moves (never alters mate survival ordering!)
-  const solidPool = scored.filter(
-    (item) =>
-      !item.isSeeBlunder &&
-      !item.isFailLow &&
-      Math.abs(item.score) <= MATE_SCORE_GUARD,
-  );
-  const topScore = solidPool.length > 0 ? solidPool[0].score : 0;
-  let bestBlunderScore = -Infinity;
-  for (const item of scored) {
-    if (item.isSeeBlunder && item.score > bestBlunderScore) {
-      bestBlunderScore = item.score;
-    }
-  }
-
-  if (solidPool.length > 0) {
-    const applyJitter = (windowPts: number, maxJitter: number, limit: number) => {
-      for (let i = 0; i < Math.min(solidPool.length, limit); i++) {
-        const item = solidPool[i];
-        if (topScore - item.score <= windowPts) {
-          const jittered = item.score + (Math.random() - 0.5) * maxJitter * 2;
-          // Ensure jitter NEVER drops a solid move below a blunder move!
-          item.score =
-            item.score > bestBlunderScore
-              ? Math.max(bestBlunderScore + 1, jittered)
-              : jittered;
-        }
-      }
-    };
-
-    if (difficulty === 'master') {
-      applyJitter(assistOn ? 45 : 25, assistOn ? 14 : 6, solidPool.length);
-    } else if (difficulty === 'intermediate') {
-      applyJitter(assistOn ? 95 : 55, assistOn ? 34 : 18, solidPool.length);
-    } else {
-      applyJitter(assistOn ? 190 : 135, assistOn ? 75 : 50, 5);
-    }
-  }
-
   // Unified score-descending sort (breaking exact ties in favor of non-blunder moves):
   // NEVER blindly demotes a forced Major-escape / least-bad survival trade below a catastrophic
   // non-flagged move that loses an entire Dragon/Rook or gets mated!
@@ -4007,6 +3960,180 @@ function applyRootAntiBlunderAndVariety(
     return b.score - a.score;
   });
   return scored;
+}
+
+
+/**
+ * 探索後安全ゲートおよび受けアシスト層を通過した後の僅差手に対して、
+ * 難易度・アシスト設定に応じた安全なタイブレークジッターを付与し最終順位を確定する。
+ * 悪手（isSeeBlunder）・fail-low・詰み評価（|score| > MATE_SCORE_GUARD）には適用しない。
+ */
+function applyRootTieBreakJitter(
+  scored: RootScoredMove[],
+  difficulty: Difficulty,
+  assistOn: boolean,
+): void {
+  if (scored.length === 0) return;
+
+  // 受け防衛層・安全ゲート後のスコア基準で安全な候補プールを降順に並べて topScore を取得
+  const solidPool = scored
+    .filter(
+      (item) =>
+        !item.isSeeBlunder &&
+        !item.isFailLow &&
+        Math.abs(item.score) <= MATE_SCORE_GUARD,
+    )
+    .sort((a, b) => b.score - a.score);
+
+  const topScore = solidPool.length > 0 ? solidPool[0].score : 0;
+  let bestBlunderScore = -Infinity;
+  for (const item of scored) {
+    if (item.isSeeBlunder && item.score > bestBlunderScore) {
+      bestBlunderScore = item.score;
+    }
+  }
+
+  if (solidPool.length > 0) {
+    const applyJitter = (windowPts: number, maxJitter: number, limit: number) => {
+      for (let i = 0; i < Math.min(solidPool.length, limit); i++) {
+        const item = solidPool[i];
+        if (topScore - item.score <= windowPts) {
+          const jittered = item.score + (Math.random() - 0.5) * maxJitter * 2;
+          // ジッターによって安全な手が悪手（isSeeBlunder）より下に落ちないよう保証
+          item.score =
+            item.score > bestBlunderScore
+              ? Math.max(bestBlunderScore + 1, jittered)
+              : jittered;
+        }
+      }
+    };
+
+    if (difficulty === 'master') {
+      applyJitter(assistOn ? 45 : 25, assistOn ? 14 : 6, solidPool.length);
+    } else if (difficulty === 'intermediate') {
+      applyJitter(assistOn ? 95 : 55, assistOn ? 34 : 18, solidPool.length);
+    } else {
+      applyJitter(assistOn ? 190 : 135, assistOn ? 75 : 50, 5);
+    }
+  }
+
+  // 最終統一ソート（悪手は必ず後ろへ回し、非悪手・非詰み手では fail-low を後回しにする）
+  scored.sort((a, b) => {
+    if (Boolean(a.isSeeBlunder) !== Boolean(b.isSeeBlunder)) {
+      return a.isSeeBlunder ? 1 : -1;
+    }
+    if (
+      !a.isSeeBlunder &&
+      !b.isSeeBlunder &&
+      !a.sharedHisshi &&
+      !b.sharedHisshi &&
+      !a.createdTsumero &&
+      !b.createdTsumero &&
+      Boolean(a.isFailLow) !== Boolean(b.isFailLow)
+    ) {
+      return a.isFailLow ? 1 : -1;
+    }
+    return b.score - a.score;
+  });
+}
+
+
+/**
+ * 安全ゲート（applyRootBlunderSafetyGate）の検査窓から漏れた未検査候補（!entry.seeGateInspected）に対し、
+ * 着手後の盤面 (nb, nh) を用いてオンデマンドで SEE 安全性を検証する共有ヘルパー（Stage 10 / Stage 11 共用）。
+ */
+function inspectUninspectedCandidateSeeSafety(
+  state: ShogiState,
+  entry: {
+    move: ShogiMove;
+    score: number;
+    isSeeBlunder?: boolean;
+    seeGateInspected?: boolean;
+  },
+  nb: Board,
+  nh: Hands,
+  opts: {
+    /** 金銀・成駒（MINOR_KL_HANG_THRESHOLD）まで検証するか（Stage 11: true, Stage 10: false） */
+    includeGoldSilver: boolean;
+    /** 着手自身の SEE 悪手判定閾値（正の値: 指定時は moveSee <= -threshold でも悪手判定） */
+    selfMoveBlunderThreshold?: number;
+    /** 相手玉が即詰み（!hasAnyLegalMove）のとき盤上放置チェックを免除するか */
+    exemptCheckmate?: boolean;
+    /** 負の詰み確定帯（inProvenLosingMate）のとき検証をスキップするか */
+    skipIfProvenLosingMate?: boolean;
+    /** 検証完了時に entry.seeGateInspected = true を記録するか */
+    markInspected: boolean;
+  },
+): {isSeeBlunder: boolean; moveSee: number | null} {
+  if (opts.skipIfProvenLosingMate) {
+    return {isSeeBlunder: false, moveSee: null};
+  }
+  const side = state.turn;
+  const opp = oppositeSide(side);
+  const mv = entry.move;
+  const moveSee =
+    opts.selfMoveBlunderThreshold !== undefined
+      ? evaluateMoveSEE(state.board, mv, side)
+      : null;
+
+  if (entry.isSeeBlunder) {
+    return {isSeeBlunder: true, moveSee};
+  }
+  if (Math.abs(entry.score) > MATE_SCORE_GUARD) {
+    return {isSeeBlunder: false, moveSee};
+  }
+
+  if (
+    moveSee !== null &&
+    opts.selfMoveBlunderThreshold !== undefined &&
+    moveSee <= -opts.selfMoveBlunderThreshold
+  ) {
+    entry.isSeeBlunder = true;
+    if (opts.markInspected) {
+      entry.seeGateInspected = true;
+    }
+    return {isSeeBlunder: true, moveSee};
+  }
+
+  if (entry.seeGateInspected) {
+    return {isSeeBlunder: false, moveSee};
+  }
+
+  if (
+    isInCheck(nb, opp) ||
+    (opts.exemptCheckmate && !hasAnyLegalMove(nb, nh, opp, true))
+  ) {
+    return {isSeeBlunder: false, moveSee};
+  }
+
+  const cap =
+    mv.captured ??
+    (!mv.isDrop ? (state.board[mv.toRow]?.[mv.toCol] ?? null) : null);
+  const ownGain =
+    cap && cap.side === opp ? getCaptureValue(cap.type, cap.promoted) : 0;
+  const threat = getMaxPieceSeeThreatVerified(
+    nb,
+    nh,
+    side,
+    opp,
+    opts.includeGoldSilver,
+  );
+  const netMajor = Math.max(0, threat.maxMajorSee - ownGain);
+  const majorBlunder =
+    threat.maxMajorSee >= NULL_MOVE_MAJOR_THRESHOLD &&
+    netMajor >= NULL_MOVE_MAJOR_THRESHOLD;
+  const anyBlunder =
+    opts.includeGoldSilver &&
+    threat.maxAnySee >= MINOR_KL_HANG_THRESHOLD &&
+    Math.max(0, threat.maxAnySee - ownGain) >= MINOR_KL_HANG_THRESHOLD;
+
+  if (majorBlunder || anyBlunder) {
+    entry.isSeeBlunder = true;
+  }
+  if (opts.markInspected) {
+    entry.seeGateInspected = true;
+  }
+  return {isSeeBlunder: Boolean(entry.isSeeBlunder), moveSee};
 }
 
 
@@ -4070,37 +4197,23 @@ function filterMateBlunders(
       candMove,
       side,
     );
-    // 安全ゲートの検査窓から漏れた未検査手（isSeeBlunder === undefined）を
+    // 安全ゲートの検査窓から漏れた未検査手（!candEntry.seeGateInspected）を
     // 「安全な手」と誤認して大駒・金銀放置（例：G4 45手目 ▲５五角/▲９八香）を選ばないようオンデマンド検証
-    if (
-      !candIsBlunder &&
-      !candEntry.seeGateInspected &&
-      !inProvenLosingMate &&
-      Math.abs(candEntry.score) <= MATE_SCORE_GUARD &&
-      !isInCheck(nb, opp)
-    ) {
-      const cap =
-        candMove.captured ??
-        (!candMove.isDrop
-          ? (state.board[candMove.toRow]?.[candMove.toCol] ?? null)
-          : null);
-      const ownGain =
-        cap && cap.side === opp
-          ? getCaptureValue(cap.type, cap.promoted)
-          : 0;
-      const threat = getMaxPieceSeeThreatVerified(nb, nh, side, opp, true);
-      const netMajor = Math.max(0, threat.maxMajorSee - ownGain);
-      const netAny = Math.max(0, threat.maxAnySee - ownGain);
-      if (
-        (threat.maxMajorSee >= NULL_MOVE_MAJOR_THRESHOLD &&
-          netMajor >= NULL_MOVE_MAJOR_THRESHOLD) ||
-        (threat.maxAnySee >= MINOR_KL_HANG_THRESHOLD &&
-          netAny >= MINOR_KL_HANG_THRESHOLD)
-      ) {
+    if (!candIsBlunder) {
+      const safety = inspectUninspectedCandidateSeeSafety(
+        state,
+        candEntry,
+        nb,
+        nh,
+        {
+          includeGoldSilver: true,
+          skipIfProvenLosingMate: inProvenLosingMate,
+          markInspected: true,
+        },
+      );
+      if (safety.isSeeBlunder) {
         candIsBlunder = true;
-        candEntry.isSeeBlunder = true;
       }
-      candEntry.seeGateInspected = true;
     }
     const nextState: ShogiState = {
       ...state,
@@ -4266,6 +4379,8 @@ interface DefenseGuidanceContext {
   allVerifiedSafeMoves: ShogiMove[];
   totalSafeMoves: number;
   timedOut: boolean;
+  /** Phase 2 の予算上限打ち切りにより未検証の候補が残っている場合 true */
+  partialVerification: boolean;
 }
 
 
@@ -4296,36 +4411,6 @@ function applySearchGuidedDefenseLayer(
   for (let i = 0; i < scored.length; i++) {
     scoredByKey.set(getDefenseMoveKey(scored[i].move), scored[i]);
   }
-
-  const checkLeavesOwnMajorHanging = (
-    mv: ShogiMove,
-    nb: Board,
-    nh: Hands,
-  ): boolean => {
-    // Immediate checkmate or 1-ply mate exempts hanging a Major
-    if (!hasAnyLegalMove(nb, nh, opp, true) || isInCheck(nb, opp)) {
-      return false;
-    }
-    const capPiece =
-      mv.captured ??
-      (!mv.isDrop ? (state.board[mv.toRow]?.[mv.toCol] ?? null) : null);
-    const ownCapGain =
-      capPiece && capPiece.side === opp
-        ? getCaptureValue(capPiece.type, capPiece.promoted)
-        : 0;
-    const threatAfter = getMaxPieceSeeThreatVerified(
-      nb,
-      nh,
-      side,
-      opp,
-      false,
-    );
-    const netMajorLoss = Math.max(0, threatAfter.maxMajorSee - ownCapGain);
-    return (
-      threatAfter.maxMajorSee >= NULL_MOVE_MAJOR_THRESHOLD &&
-      netMajorLoss >= NULL_MOVE_MAJOR_THRESHOLD
-    );
-  };
 
   const ROOK_FOR_BISHOP_LOSS_THRESHOLD = -280;
   const isRookForBishopExchangeBlunder = (
@@ -4380,17 +4465,27 @@ function applySearchGuidedDefenseLayer(
         state.moveCount + 1,
         commanderDirective,
       );
-      const smSee = evaluateMoveSEE(state.board, sm, side);
-      const hangsOnBoardMajor = checkLeavesOwnMajorHanging(sm, nb, nh);
+      const created: RootScoredMove = {
+        move: sm,
+        score: baseEval,
+      };
+      const safety = inspectUninspectedCandidateSeeSafety(
+        state,
+        created,
+        nb,
+        nh,
+        {
+          includeGoldSilver: false,
+          selfMoveBlunderThreshold: DEFENSE_BLUNDER_THRESHOLD,
+          exemptCheckmate: true,
+          markInspected: false,
+        },
+      );
+      const smSee = safety.moveSee ?? evaluateMoveSEE(state.board, sm, side);
       const rForBLoss = isRookForBishopExchangeBlunder(sm, nb, smSee);
       if (rForBLoss) {
         rookForBishopKeys.add(k);
       }
-      const created: RootScoredMove = {
-        move: sm,
-        score: baseEval,
-        isSeeBlunder: smSee <= -DEFENSE_BLUNDER_THRESHOLD || hangsOnBoardMajor,
-      };
       if (!created.isSeeBlunder && !rForBLoss && baseEval > bestNonBlunderSafeRaw) {
         bestNonBlunderSafeRaw = baseEval;
       }
@@ -4418,14 +4513,22 @@ function applySearchGuidedDefenseLayer(
       e.move,
       side,
     );
-    const eSee = evaluateMoveSEE(state.board, e.move, side);
-    if (
-      eSee <= -DEFENSE_BLUNDER_THRESHOLD ||
-      checkLeavesOwnMajorHanging(e.move, nb, nh)
-    ) {
-      e.isSeeBlunder = true;
+    const safety = inspectUninspectedCandidateSeeSafety(
+      state,
+      e,
+      nb,
+      nh,
+      {
+        includeGoldSilver: false,
+        selfMoveBlunderThreshold: DEFENSE_BLUNDER_THRESHOLD,
+        exemptCheckmate: true,
+        markInspected: false,
+      },
+    );
+    if (safety.isSeeBlunder) {
       continue;
     }
+    const eSee = safety.moveSee ?? evaluateMoveSEE(state.board, e.move, side);
     const rForBLoss = isRookForBishopExchangeBlunder(e.move, nb, eSee);
     if (rForBLoss) {
       rookForBishopKeys.add(k);
@@ -4470,8 +4573,17 @@ function applySearchGuidedDefenseLayer(
   const hasSafeAlternative = guidance.totalSafeMoves > 0;
   for (let i = 0; i < scored.length; i++) {
     const entry = scored[i];
-    if (Math.abs(entry.score) > MATE_SCORE_GUARD) continue; // Never touch forced mate (positive or negative)
     const mKey = getDefenseMoveKey(entry.move);
+    // 自玉が先に詰まされる危険手に付与された必至ボーナスを巻き戻し、dangerKeys カットを素通りさせない
+    if (
+      entry.hisshiBonusApplied &&
+      entry.hisshiBonusApplied > 0 &&
+      guidance.dangerKeys.has(mKey)
+    ) {
+      entry.score -= entry.hisshiBonusApplied;
+      entry.hisshiBonusApplied = 0;
+    }
+    if (Math.abs(entry.score) > MATE_SCORE_GUARD) continue; // Never touch forced mate (positive or negative)
 
     const counterCand = guidance.counterAttackByKey.get(mKey);
     if (counterCand) {
@@ -4533,7 +4645,9 @@ function applySearchGuidedDefenseLayer(
     if (
       hasSafeAlternative &&
       (guidance.dangerKeys.has(mKey) ||
-        (!guidance.timedOut && (hasNonBlunderSafeDefense || entry.isSeeBlunder)))
+        (!guidance.timedOut &&
+          !guidance.partialVerification &&
+          (hasNonBlunderSafeDefense || entry.isSeeBlunder)))
     ) {
       entry.score -= 32000;
     }
@@ -4979,10 +5093,12 @@ function runPreSearchTactics(
       const seenSafeKeys = new Set<string>();
       let totalSafeMoves = 0;
       let defTimedOut = false;
+      let defPartialVerification = false;
 
       if (activeDefAssist) {
         totalSafeMoves = activeDefAssist.totalSafeMoves;
         defTimedOut = activeDefAssist.timedOut;
+        defPartialVerification = Boolean(activeDefAssist.partialVerification);
         const extracted = extractSharedDefenseCandidates(activeDefAssist);
         if (extracted) {
           for (const c of extracted.counterAttackDefenseMoves) {
@@ -5105,6 +5221,7 @@ function runPreSearchTactics(
         inChk &&
         totalSafeMoves === 1 &&
         !defTimedOut &&
+        !defPartialVerification &&
         verifiedSafeMoves.length <= 1;
 
       if (isHardDefenseSituation) {
@@ -5164,6 +5281,7 @@ function runPreSearchTactics(
             allVerifiedSafeMoves: verifiedSafeMoves,
             totalSafeMoves,
             timedOut: defTimedOut,
+            partialVerification: defPartialVerification,
           };
         }
       } else if (
@@ -5181,6 +5299,7 @@ function runPreSearchTactics(
           allVerifiedSafeMoves: verifiedSafeMoves,
           totalSafeMoves,
           timedOut: defTimedOut,
+          partialVerification: defPartialVerification,
         };
       }
     }
@@ -5836,6 +5955,8 @@ export async function chooseAIMoveAsync(
     difficulty !== 'beginner' &&
     beforePieceThreatAsync.maxAnySee >= MINOR_KL_HANG_THRESHOLD;
 
+  // B-1: ルート局面の進行フェーズをループ直前で 1 回だけ算出し、並び替えへ渡す
+  const rootPhaseForOrder = estimateBoardRealityPhase(state.board, state.hands);
   const preOrdered = legalMoves.map((move) => {
     const mKey = getDefenseMoveKey(move);
     let order = scoreMoveForOrdering(
@@ -5857,6 +5978,7 @@ export async function chooseAIMoveAsync(
       state.hands,
       false,
       pieceProposalPlan?.byMoveKey ?? null,
+      rootPhaseForOrder,
     );
     if (rootRescueBundle.safeRescueKeys.has(mKey)) {
       if (boostMajorCrisisAsync) order += 55000;
@@ -5922,6 +6044,27 @@ export async function chooseAIMoveAsync(
       if (addedRescue >= 4) break;
       exemptRootMoveKeysAsync.add(k);
       addedRescue += 1;
+    }
+  }
+  // フェーズD (D-2): 玉司令（useClassicSynergy）有効かつ初級以外のとき、危機対応候補（最大3手）を LMR 免除・フルウィンドウ探索枠へ統合（非同期版）
+  if (
+    difficulty !== 'beginner' &&
+    THINKING_MODE_PROFILE[engineOpts.thinkingMode].useClassicSynergy &&
+    commanderDirective
+  ) {
+    const crisisExemptKeysAsync = collectKingCommanderCrisisLmrExemptKeys(
+      state.board,
+      state.hands,
+      side,
+      legalMoves,
+      commanderDirective,
+      3,
+    );
+    if (crisisExemptKeysAsync && crisisExemptKeysAsync.size > 0) {
+      if (!exemptRootMoveKeysAsync) exemptRootMoveKeysAsync = new Set<string>();
+      for (const k of crisisExemptKeysAsync) {
+        exemptRootMoveKeysAsync.add(k);
+      }
     }
   }
   if (exemptRootMoveKeysAsync && exemptRootMoveKeysAsync.size > 0) {
@@ -6343,6 +6486,7 @@ export async function chooseAIMoveAsync(
       if (
         Math.abs(e.score) <= MATE_SCORE_GUARD &&
         !e.isSeeBlunder &&
+        !e.isFailLow &&
         e.score > bestNonMateSearchScoreAsync
       ) {
         bestNonMateSearchScoreAsync = e.score;
@@ -6752,6 +6896,8 @@ export function chooseAIMove(
     difficulty !== 'beginner' &&
     beforePieceThreatSync.maxAnySee >= MINOR_KL_HANG_THRESHOLD;
 
+  // B-1: ルート局面の進行フェーズをループ直前で 1 回だけ算出し、並び替えへ渡す
+  const rootPhaseForOrder = estimateBoardRealityPhase(state.board, state.hands);
   const preOrdered = legalMoves.map((move) => {
     const mKey = getDefenseMoveKey(move);
     let order = scoreMoveForOrdering(
@@ -6773,6 +6919,7 @@ export function chooseAIMove(
       state.hands,
       false,
       pieceProposalPlan?.byMoveKey ?? null,
+      rootPhaseForOrder,
     );
     if (syncRescueBundle.safeRescueKeys.has(mKey)) {
       if (boostMajorCrisisSync) order += 55000;
@@ -6835,6 +6982,27 @@ export function chooseAIMove(
       if (addedRescue >= 4) break;
       exemptRootMoveKeysSync.add(k);
       addedRescue += 1;
+    }
+  }
+  // フェーズD (D-2): 玉司令（useClassicSynergy）有効かつ初級以外のとき、危機対応候補（最大3手）を LMR 免除・フルウィンドウ探索枠へ統合（同期版）
+  if (
+    difficulty !== 'beginner' &&
+    THINKING_MODE_PROFILE[engineOpts.thinkingMode].useClassicSynergy &&
+    commanderDirective
+  ) {
+    const crisisExemptKeysSync = collectKingCommanderCrisisLmrExemptKeys(
+      state.board,
+      state.hands,
+      side,
+      legalMoves,
+      commanderDirective,
+      3,
+    );
+    if (crisisExemptKeysSync && crisisExemptKeysSync.size > 0) {
+      if (!exemptRootMoveKeysSync) exemptRootMoveKeysSync = new Set<string>();
+      for (const k of crisisExemptKeysSync) {
+        exemptRootMoveKeysSync.add(k);
+      }
     }
   }
   if (exemptRootMoveKeysSync && exemptRootMoveKeysSync.size > 0) {
@@ -7188,6 +7356,7 @@ export function chooseAIMove(
       if (
         Math.abs(e.score) <= MATE_SCORE_GUARD &&
         !e.isSeeBlunder &&
+        !e.isFailLow &&
         e.score > bestNonMateSearchScoreSync
       ) {
         bestNonMateSearchScoreSync = e.score;

@@ -41,6 +41,7 @@ import {
 import {
   computeKingSafetyScore,
   countEnemyPiecesAdjacentToKing,
+  estimateBoardRealityPhase,
   evaluatePosition,
   hasNonPawnBoardMaterial,
   hasThreatenedMajorPiece,
@@ -442,6 +443,10 @@ export function enhancedAlphaBeta(
     ? (ctx.counterMoves.get(`${currentSide}|${prevMoveKey}`) ?? null)
     : null;
   const fastInterior = effectiveDepth <= 1 && ply >= 2;
+  // 通常ノードでは盤面実態フェーズをノードあたり 1 回のみ事前計算し、fastInterior 時は省略して高速化
+  const nodePhase = fastInterior
+    ? undefined
+    : estimateBoardRealityPhase(board, hands);
 
   // Pre-score once per move (fastInterior skips heavy drop/support scans at depth 1)
   const scoredMoves = moves.map((move) => {
@@ -468,6 +473,7 @@ export function enhancedAlphaBeta(
         hands,
         fastInterior,
         null,
+        nodePhase,
       ),
     };
   });
@@ -718,6 +724,8 @@ export function basicAlphaBeta(
   const oppKing = findKing(board, opp);
   const ownKing = findKing(board, currentSide);
   const isPerspNode = currentSide === ctx.perspective;
+  // ノードあたり 1 回のみ盤面実態フェーズを事前計算する（fastInterior = false 経路）
+  const nodePhase = estimateBoardRealityPhase(board, hands);
   const scoredMoves = moves.map((move) => ({
     move,
     order: scoreMoveForOrdering(
@@ -739,6 +747,7 @@ export function basicAlphaBeta(
       hands,
       false,
       null,
+      nodePhase,
     ),
   }));
   scoredMoves.sort((a, b) => b.order - a.order);

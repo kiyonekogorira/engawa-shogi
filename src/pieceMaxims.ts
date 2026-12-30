@@ -809,15 +809,21 @@ export interface MaximEffectivenessResult {
   activeEntryIds: string[];
   activeTitlesJa: string[];
   activeCount: number;
+  /** 有効な肯定系（攻め・守り・連携）格言の数 */
+  activePositiveCount: number;
+  /** 有効な注意（risk）系格言の数 */
+  activeRiskCount: number;
   totalMatchedCount: number;
   hasAnyEnabled: boolean;
   allDisabledByUser: boolean;
   weightMultiplier: number;
+  /** 有効な注意（risk）系格言の重み倍率平均（一致・有効が無ければ 0） */
+  riskWeightMultiplier: number;
 }
 
 /**
- * Resolves live AI effectiveness across all matched built-in maxims AND any user-added
- * custom entries linked to those built-in `baseConditionId`s.
+ * 一致した組み込み格言およびそれに紐づくユーザー追加カスタム格言について、
+ * 肯定系（攻め・守り・連携）と注意（risk）系を分離して有効度・重み倍率を解決する。
  */
 export function resolveMaximConditionEffectiveness(
   matchedIds: readonly string[],
@@ -838,16 +844,23 @@ export function resolveMaximConditionEffectiveness(
       activeEntryIds: [],
       activeTitlesJa: [],
       activeCount: 0,
+      activePositiveCount: 0,
+      activeRiskCount: 0,
       totalMatchedCount: 0,
       hasAnyEnabled: false,
       allDisabledByUser: false,
       weightMultiplier: 1.0,
+      riskWeightMultiplier: 0,
     };
   }
 
   const activeEntryIds: string[] = [];
   const activeTitlesJa: string[] = [];
-  let mulSum = 0;
+  let posMulSum = 0;
+  let riskMulSum = 0;
+  let activePositiveCount = 0;
+  let activeRiskCount = 0;
+  let totalPosMatchedCount = 0;
   let totalMatchedCount = 0;
   const customEntries = config?.customEntries ?? [];
 
@@ -857,45 +870,74 @@ export function resolveMaximConditionEffectiveness(
     if (!baseEntry) continue;
 
     totalMatchedCount += 1;
+    const isBaseRisk = baseEntry.role === 'risk';
+    if (!isBaseRisk) {
+      totalPosMatchedCount += 1;
+    }
     if (resolveMaximEnabled(baseEntry, config)) {
       activeEntryIds.push(baseEntry.id);
       activeTitlesJa.push(baseEntry.titleJa);
-      mulSum += getMaximWeightMultiplier(resolveMaximWeight(baseEntry, config));
+      const mul = getMaximWeightMultiplier(
+        resolveMaximWeight(baseEntry, config),
+      );
+      if (isBaseRisk) {
+        activeRiskCount += 1;
+        riskMulSum += mul;
+      } else {
+        activePositiveCount += 1;
+        posMulSum += mul;
+      }
     }
 
     for (let j = 0; j < customEntries.length; j++) {
       const ce = customEntries[j];
       if (ce.baseConditionId !== baseId) continue;
       totalMatchedCount += 1;
+      const isCustomRisk = ce.role === 'risk';
+      if (!isCustomRisk) {
+        totalPosMatchedCount += 1;
+      }
       if (ce.enabled) {
         activeEntryIds.push(ce.id);
         activeTitlesJa.push(ce.titleJa);
-        mulSum += getMaximWeightMultiplier(ce.weight);
+        const mul = getMaximWeightMultiplier(ce.weight);
+        if (isCustomRisk) {
+          activeRiskCount += 1;
+          riskMulSum += mul;
+        } else {
+          activePositiveCount += 1;
+          posMulSum += mul;
+        }
       }
     }
   }
 
-  if (activeEntryIds.length === 0) {
-    return {
-      activeEntryIds: [],
-      activeTitlesJa: [],
-      activeCount: 0,
-      totalMatchedCount,
-      hasAnyEnabled: false,
-      allDisabledByUser: true,
-      weightMultiplier: 0,
-    };
-  }
+  // 肯定系が1件以上一致していたのに全て OFF にされた場合のみ無効化フラグ・倍率0を返す。
+  // 注意（risk）系のみ一致して OFF の場合は抑制解除扱いとし、allDisabledByUser=false / weightMultiplier=1.0 を維持する。
+  const allPositiveDisabledByUser =
+    totalPosMatchedCount > 0 && activePositiveCount === 0;
+  const weightMultiplier =
+    activePositiveCount > 0
+      ? Math.round((posMulSum / activePositiveCount) * 1000) / 1000
+      : allPositiveDisabledByUser
+        ? 0
+        : 1.0;
+  const riskWeightMultiplier =
+    activeRiskCount > 0
+      ? Math.round((riskMulSum / activeRiskCount) * 1000) / 1000
+      : 0;
 
-  const avgMul = Math.round((mulSum / activeEntryIds.length) * 1000) / 1000;
   return {
     activeEntryIds,
     activeTitlesJa,
     activeCount: activeEntryIds.length,
+    activePositiveCount,
+    activeRiskCount,
     totalMatchedCount,
-    hasAnyEnabled: true,
-    allDisabledByUser: false,
-    weightMultiplier: avgMul,
+    hasAnyEnabled: activeEntryIds.length > 0,
+    allDisabledByUser: allPositiveDisabledByUser,
+    weightMultiplier,
+    riskWeightMultiplier,
   };
 }
 
