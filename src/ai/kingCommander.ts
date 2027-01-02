@@ -14019,6 +14019,71 @@ export function scoreKingCommanderMoveOrdering(
     }
   }
 
+  // Round 9: 玉司令・駒自立による目的ある打駒（桂・金銀香・叩き/合駒/拠点歩）の前向きオーダリング
+  if (move.isDrop) {
+    if (move.pieceType === 'N') {
+      if (hasGenuineKnightDropPurpose(board, move, side, ownKing, oppKing)) {
+        delta += 380;
+      }
+    } else if (
+      move.pieceType === 'G' ||
+      move.pieceType === 'S' ||
+      move.pieceType === 'L'
+    ) {
+      const dropPhase =
+        commanderDirective.mode === 'all_out'
+          ? 0.85
+          : commanderDirective.mode === 'breakthrough'
+            ? 0.5
+            : 0.3;
+      if (
+        hasGenuinePreciousDropPurpose(
+          board,
+          move,
+          side,
+          ownKing,
+          oppKing,
+          dropPhase,
+        )
+      ) {
+        delta += 400;
+      }
+    } else if (move.pieceType === 'P') {
+      const forwardDirP = side === 'SENTE' ? -1 : 1;
+      const frontRP = move.toRow + forwardDirP;
+      const frontPP = inBounds(frontRP, move.toCol)
+        ? board[frontRP][move.toCol]
+        : null;
+      const isTatakiP = isTatakiOrTsugiPawnMove(board, move, side, oppKing);
+      const isBlocksSliderP = blocksEnemySliderIntoOwnCamp(
+        board,
+        move.toRow,
+        move.toCol,
+        side,
+        ownKing,
+      );
+      const isDefendFriendP = Boolean(
+        frontPP &&
+          frontPP.side === side &&
+          isSquareAttackedBy(board, frontRP, move.toCol, oppositeSide(side)),
+      );
+      const dOppP = oppKing
+        ? Math.max(
+            Math.abs(move.toRow - oppKing[0]),
+            Math.abs(move.toCol - oppKing[1]),
+          )
+        : 9;
+      if (
+        isTatakiP ||
+        isBlocksSliderP ||
+        isDefendFriendP ||
+        (onTargetCol && dOppP <= 3)
+      ) {
+        delta += 300;
+      }
+    }
+  }
+
   // Upgrade 2A: 安全な飛車先の歩突き（▲２四歩 / △８六歩）を優遇
   if (
     commanderDirective.mode !== 'defend' &&
